@@ -9,7 +9,6 @@ import {
   X,
   ZoomIn,
   ZoomOut,
-  Scan,
 } from 'lucide-react';
 import { shouldBeUnoptimized } from '@/services/storageService';
 import { HAPTIC, haptic } from '@/perf/haptics';
@@ -348,25 +347,11 @@ export function SwipeablePhotoGallery({
           className="fixed inset-0 z-[100] bg-scrim backdrop-blur-xl flex flex-col justify-between animate-fade-in select-none text-ink overflow-hidden"
           onClick={handleCloseFullscreen}
         >
-          {/* Top Bar: Title, Original Aspect Badge, Zoom, Close */}
+          {/* Top Bar: Minimal Zoom & Close Controls Only */}
           <div
-            className="relative z-30 flex items-center justify-between px-3 sm:px-6 py-3 bg-gradient-to-b from-black/85 via-black/40 to-transparent"
+            className="relative z-30 flex items-center justify-end px-3 sm:px-6 py-3 bg-gradient-to-b from-black/85 via-black/40 to-transparent"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center gap-2.5 min-w-0 pr-2">
-              <span className="px-2.5 py-0.5 rounded-full bg-surface-2 border border-line text-[11px] font-bold text-muted flex items-center gap-1.5 shrink-0">
-                <Scan size={12} className="text-accent" />
-                <span>Исходный размер</span>
-              </span>
-
-              <div className="min-w-0">
-                <p className="text-xs sm:text-sm font-bold text-ink truncate max-w-[45vw] sm:max-w-md font-display">
-                  {title}
-                </p>
-                {author && <p className="text-[10px] text-faint truncate">{author}</p>}
-              </div>
-            </div>
-
             {/* Controls */}
             <div className="flex items-center gap-2 shrink-0">
               <button

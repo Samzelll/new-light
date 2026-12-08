@@ -3,9 +3,9 @@
 import { useSyncExternalStore } from 'react';
 
 const QUERIES = [
-  '(min-width: 640px)',
-  '(min-width: 1024px)',
-  '(min-width: 1440px)',
+  '(min-width: 720px)',
+  '(min-width: 1100px)',
+  '(min-width: 1536px)',
 ];
 
 function subscribe(cb: () => void) {

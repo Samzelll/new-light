@@ -6,7 +6,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { photoLoader } from '@/perf/imageUrls';
-import { AlertCircle, RotateCcw, ImageOff, Star } from 'lucide-react';
+import { RotateCcw, ImageOff, Star } from 'lucide-react';
 import type { PinItem, PinStatus } from '../model/types';
 
 export interface PinCardProps {
@@ -49,7 +49,7 @@ export const PinCard = memo(function PinCard({
     <article
       data-pin-id={pin.id}
       aria-hidden={!isRevealed}
-      className={`group relative w-full rounded-lg overflow-hidden border border-line bg-surface select-none [content-visibility:auto] [contain-intrinsic-size:auto_320px] transition-all ${
+      className={`group relative w-full rounded-xl overflow-hidden border border-line/80 bg-surface select-none [content-visibility:auto] [contain-intrinsic-size:auto_340px] transition-all duration-200 ${
         isRevealed ? 'hover:border-accent/60 active:scale-[0.99]' : ''
       }`}
       style={{
@@ -77,7 +77,7 @@ export const PinCard = memo(function PinCard({
         {isFailed && (
           <div className="absolute inset-0 z-20 flex flex-col items-center justify-center p-3 text-center bg-surface/90 backdrop-blur-xs">
             <ImageOff size={22} className="text-muted mb-1.5" />
-            <span className="text-[11px] font-semibold text-muted mb-2">
+            <span className="text-xs font-medium text-muted mb-2">
               Failed to load
             </span>
             {onRetry && (
@@ -88,10 +88,10 @@ export const PinCard = memo(function PinCard({
                   e.preventDefault();
                   onRetry(pin.id);
                 }}
-                className="px-2.5 py-1 rounded-full bg-surface-2 hover:bg-line text-ink font-bold text-[10px] flex items-center gap-1.5 border border-line transition-colors active:scale-95 cursor-pointer"
+                className="px-3 py-1.5 rounded-full bg-surface-2 hover:bg-line text-ink font-semibold text-xs flex items-center gap-1.5 border border-line transition-colors active:scale-95 cursor-pointer"
               >
-                <RotateCcw size={11} className="text-accent" />
-                <span>Tap to retry</span>
+                <RotateCcw size={12} className="text-accent" />
+                <span>Retry</span>
               </button>
             )}
           </div>
@@ -110,42 +110,40 @@ export const PinCard = memo(function PinCard({
               alt={pin.title}
               fill
               loader={photoLoader}
-              sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 280px"
+              sizes="(max-width: 640px) 50vw, (max-width: 1100px) 33vw, 25vw"
               placeholder={pin.blurDataURL ? 'blur' : 'empty'}
               blurDataURL={pin.blurDataURL}
               referrerPolicy="no-referrer"
               className={`object-cover object-center transition-transform ${transitionDurationClass} ease-out ${
                 isRevealed ? 'scale-100' : 'scale-[1.015]'
-              } group-hover:scale-105`}
+              } group-hover:scale-[1.04]`}
             />
           )}
 
-          {/* Top Badges (Live, Tag, Category, Following Star Icon) */}
-          <div className="absolute top-2 left-2 right-2 z-10 flex items-center justify-between pointer-events-none">
-            <div className="flex items-center gap-1">
+          {/* Top Status Row (Translucent glass chips, no pulsing noise) */}
+          <div className="absolute top-2.5 left-2.5 right-2.5 z-10 flex items-center justify-between gap-2 pointer-events-none">
+            <div className="flex items-center gap-1.5">
               {pin.isLive ? (
-                <span className="bg-accent/25 text-accent-soft px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide flex items-center gap-1 border border-accent/35 shadow-xs backdrop-blur-xs">
-                  <span className="w-1.5 h-1.5 rounded-full bg-accent animate-pulse" />
+                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold tracking-wide bg-[#131110]/70 text-accent-soft border border-accent/40 backdrop-blur-md">
                   Live
                 </span>
               ) : pin.badge ? (
-                <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider bg-scrim/90 text-accent-soft border border-line shadow-xs backdrop-blur-xs">
+                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold tracking-wide bg-[#131110]/65 text-ink/90 border border-white/10 backdrop-blur-md">
                   {pin.badge}
                 </span>
               ) : null}
             </div>
 
-            {/* Right Badge: Star icon for following / saved, or compact text tag */}
             {pin.isSubscribed || pin.tag?.toLowerCase().includes('follow') ? (
               <span
-                className="w-6 h-6 rounded-full bg-surface/90 border border-accent/40 flex items-center justify-center text-accent shadow-xs backdrop-blur-md shrink-0 ml-auto"
-                title="В избранном"
-                aria-label="В избранном"
+                className="w-7 h-7 rounded-full bg-[#131110]/70 border border-accent/45 flex items-center justify-center text-accent backdrop-blur-md shrink-0 ml-auto"
+                title="Following"
+                aria-label="Following"
               >
-                <Star size={11} className="fill-accent text-accent" />
+                <Star size={12} className="fill-accent text-accent" />
               </span>
             ) : pin.tag ? (
-              <span className="px-1.5 py-0.5 rounded-md text-[9px] font-bold uppercase tracking-wider bg-scrim/90 text-muted border border-line shrink-0 ml-auto backdrop-blur-xs">
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold tracking-wide bg-[#131110]/65 text-ink/85 border border-white/10 shrink-0 ml-auto backdrop-blur-md">
                 {pin.tag}
               </span>
             ) : null}
@@ -154,16 +152,16 @@ export const PinCard = memo(function PinCard({
           {/* Spacer */}
           <div className="flex-1" />
 
-          {/* Bottom Card Caption Strip (Compact, tight padding, smaller font, strict ellipsis) */}
-          <div className="relative z-10 bg-scrim/95 px-2.5 py-1.5 sm:py-2 border-t border-line pointer-events-none">
+          {/* Bottom Editorial Caption — Soft translucent gradient scrim with larger, high-legibility type */}
+          <div className="relative z-10 bg-gradient-to-t from-[#131110]/85 via-[#131110]/52 to-transparent pt-10 px-3 pb-2.5 sm:px-3.5 sm:pb-3.5 pointer-events-none">
             <h3
-              className="font-display text-[13px] sm:text-[14px] font-bold text-ink leading-snug truncate"
+              className="font-display text-[15px] sm:text-[16px] lg:text-[17px] font-semibold text-ink leading-[1.25] line-clamp-2 drop-shadow-[0_1px_4px_rgba(0,0,0,0.7)]"
               title={pin.title}
             >
               {pin.title}
             </h3>
             {pin.subtitle && (
-              <p className="text-[11px] text-muted truncate mt-0.5">
+              <p className="text-xs sm:text-[13px] text-ink/80 font-medium truncate mt-1 drop-shadow-[0_1px_3px_rgba(0,0,0,0.7)]">
                 {pin.subtitle}
               </p>
             )}
@@ -185,7 +183,7 @@ export const PinCard = memo(function PinCard({
         onMouseEnter={warmHref}
         onTouchStart={warmHref}
         onFocus={warmHref}
-        className="block w-full focus:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-lg"
+        className="block w-full focus:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-xl"
       >
         {cardContent}
       </Link>

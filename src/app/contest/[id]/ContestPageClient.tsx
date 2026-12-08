@@ -5,14 +5,24 @@ import { useEffect, useState, useMemo, useCallback } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { useParams, useRouter } from 'next/navigation';
-import { ArrowLeft, Bookmark, MoreHorizontal, Check, Trash2, X, Plus, Share2, Trophy, Sparkles } from 'lucide-react';
+import { Bookmark, MoreHorizontal, Check, Trash2, X, Plus, Share2, AlertTriangle, Camera } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
-import { getContestById, Contest, updateContestStatus } from '@/services/contestService';
+import {
+  getContestById,
+  Contest,
+  updateContestStatus,
+  subscribeToContest,
+  unsubscribeFromContest,
+  isContestSavedLocally,
+  getMySubscriptions,
+} from '@/services/contestService';
 import { getParticipants, Participant, addBattleParticipant, deleteParticipant } from '@/services/participantService';
 import { castVote, cancelVote, getContestVotes } from '@/services/voteService';
 import { ADMIN_BOOTSTRAP_EMAIL } from '@/lib/firebase';
 import type { ContestParticipantModalProps } from '@/components/contest/ContestParticipantModal';
 import { ContestPage as RegistrationContestPage } from '@/components/contest/RegistrationContestPage';
+import { PageHeader } from '@/components/layout/PageHeader';
+import { PageShell } from '@/components/navigation/PageShell';
 import { resolveImageUrl, shouldBeUnoptimized } from '@/services/storageService';
 import {
   getPersistedBattleVotes,
@@ -31,16 +41,16 @@ const ContestParticipantModal = dynamic(
   { ssr: false }
 );
 
-const DEFAULT_COVER = 'https://images.unsplash.com/photo-1506744038136-46273834b3fb?w=1200&q=80';
+const DEFAULT_COVER = '/img/contests/tennis_court.jpg';
 
 const DEFAULT_RULES_RU = [
-  'Принимаются только пейзажные фото без сильной обработки',
-  'Один голос на конкурс, его можно изменить',
+  'Принимаются только оригинальные фото без сильной обработки',
+  'Один голос на конкурс, его можно изменить в любой момент',
   'Голосование бессрочное, работы можно добавлять в любое время',
 ];
 
 const DEFAULT_RULES_EN = [
-  'Only original landscape photos without heavy post-processing are accepted',
+  'Only original photography without heavy post-processing is accepted',
   'One vote per contest; can be changed or undone at any time',
   'Ongoing continuous contest: new entries can be added anytime',
 ];
@@ -60,7 +70,12 @@ const DEFAULT_BATTLE_RULES_EN = [
 export default function ContestPageClient({ id: propId }: { id?: string }) {
   const router = useRouter();
   const routeParams = useParams();
-  const id = (typeof routeParams?.id === 'string' ? routeParams.id : Array.isArray(routeParams?.id) ? routeParams.id[0] : propId) || '';
+  const id =
+    (typeof routeParams?.id === 'string'
+      ? routeParams.id
+      : Array.isArray(routeParams?.id)
+      ? routeParams.id[0]
+      : propId) || '';
 
   const { user, profile, isAuthenticated } = useAuth();
 
@@ -77,7 +92,6 @@ export default function ContestPageClient({ id: propId }: { id?: string }) {
   const [showAllEntries, setShowAllEntries] = useState(false);
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
   const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
-  const [showArenaView, setShowArenaView] = useState(false);
 
   // Creator direct competitor modal
   const [showAddModal, setShowAddModal] = useState(false);
@@ -101,7 +115,7 @@ export default function ContestPageClient({ id: propId }: { id?: string }) {
         profile?.role === 'admin')
   );
 
-  // Detect Russian/Cyrillic content for adaptive copy matching user screenshots
+  // Detect Russian/Cyrillic content for adaptive copy matching localized contests
   const isRu = useMemo(() => {
     if (!contest) return false;
     return /[а-яё]/i.test(contest.title + ' ' + (contest.description || ''));
@@ -154,14 +168,14 @@ export default function ContestPageClient({ id: propId }: { id?: string }) {
     setAddingComp(false);
   };
 
-  const handleChangeStatus = async (newStatus: any) => {
+  const handleChangeStatus = async (newStatus: Contest['status']) => {
     if (!contest) return;
     const { error: statusErr } = await updateContestStatus(contest.id, newStatus);
     if (statusErr) {
       showToast(statusErr);
     } else {
       setContest((prev) => (prev ? { ...prev, status: newStatus } : null));
-      showToast(isRu ? `Статус обновлен на: ${newStatus}` : `Status updated to ${newStatus}`);
+      showToast(isRu ? `Статус обновлён: ${newStatus}` : `Status updated to ${newStatus}`);
     }
   };
 
@@ -171,12 +185,19 @@ export default function ContestPageClient({ id: propId }: { id?: string }) {
     async function loadData() {
       setLoading(true);
       setError(null);
+      setIsSubscribed(isContestSavedLocally(id));
+      getMySubscriptions()
+        .then((res) => {
+          if (!cancelled && res.data?.includes(id)) {
+            setIsSubscribed(true);
+          }
+        })
+        .catch(() => {});
 
-      // Parallelize independent queries instead of waiting sequentially
       const [contestRes, participantsRes, votesRes] = await Promise.all([
         getContestById(id),
         getParticipants(id, 'approved'),
-        getContestVotes(id).catch(() => ({ data: [] as any[], error: null })),
+        getContestVotes(id).catch(() => ({ data: [] as { id: string; participant_id: string; voter_id: string }[], error: null })),
       ]);
 
       if (cancelled) return;
@@ -191,7 +212,6 @@ export default function ContestPageClient({ id: propId }: { id?: string }) {
 
       let currentParts = participantsRes.data || [];
 
-      // For battle contests, enrich or synthesize competitors if participant records are empty/fewer than 2
       if (contestData.type === 'battle') {
         try {
           const battleData = await getBattle(id);
@@ -227,7 +247,7 @@ export default function ContestPageClient({ id: propId }: { id?: string }) {
       if (cancelled) return;
       setParticipants(currentParts);
 
-      let initialVotes = (votesRes as any)?.data || [];
+      let initialVotes = (votesRes?.data as { id: string; participant_id: string; voter_id: string }[]) || [];
       try {
         const persisted = getPersistedBattleVotes();
         const localVote =
@@ -235,7 +255,7 @@ export default function ContestPageClient({ id: propId }: { id?: string }) {
           (typeof window !== 'undefined' ? localStorage.getItem(`contest_vote_${id}`) : null);
         if (localVote) {
           setUserVotedParticipantId(localVote);
-          if (!initialVotes.some((v: any) => v.participant_id === localVote)) {
+          if (!initialVotes.some((v) => v.participant_id === localVote)) {
             initialVotes = [
               ...initialVotes,
               { id: `local_p_${Date.now()}`, participant_id: localVote, voter_id: user?.id || 'guest' },
@@ -255,7 +275,6 @@ export default function ContestPageClient({ id: propId }: { id?: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
-  // Sync user's existing vote if auth hydrates after initial fetch
   useEffect(() => {
     if (!user?.id || votes.length === 0) return;
     const myVote = votes.find((v) => v.voter_id === user.id);
@@ -272,7 +291,6 @@ export default function ContestPageClient({ id: propId }: { id?: string }) {
       return;
     }
 
-    // Tapping on your own vote removes it
     if (userVotedParticipantId === participantId) {
       setSubmittingVoteId(participantId);
       try {
@@ -291,7 +309,6 @@ export default function ContestPageClient({ id: propId }: { id?: string }) {
       return;
     }
 
-    // Otherwise, change or cast vote
     setSubmittingVoteId(participantId);
     if (userVotedParticipantId) {
       try {
@@ -327,32 +344,36 @@ export default function ContestPageClient({ id: propId }: { id?: string }) {
     setSubmittingVoteId(null);
   };
 
-  const getParticipantVoteCount = useCallback((pId: string) => {
-    const direct = votes.filter((v) => v.participant_id === pId).length;
-    if (direct > 0) return direct;
-    const participant = participants.find((p) => p.id === pId);
-    return Number((participant?.submission_data as any)?.votes ?? 0);
-  }, [votes, participants]);
+  const getParticipantVoteCount = useCallback(
+    (pId: string) => {
+      const direct = votes.filter((v) => v.participant_id === pId).length;
+      if (direct > 0) return direct;
+      const participant = participants.find((p) => p.id === pId);
+      return Number((participant?.submission_data as { votes?: number } | undefined)?.votes ?? 0);
+    },
+    [votes, participants]
+  );
 
   const totalVotes = useMemo(() => {
     const directTotal = votes.length;
     if (directTotal > 0) return directTotal;
-    const seedTotal = participants.reduce(
-      (acc, p) => acc + Number((p.submission_data as any)?.votes ?? 0),
+    return participants.reduce(
+      (acc, p) => acc + Number((p.submission_data as { votes?: number } | undefined)?.votes ?? 0),
       0
     );
-    return seedTotal;
   }, [votes, participants]);
 
-  const getParticipantVotePercent = useCallback((pId: string) => {
-    const count = getParticipantVoteCount(pId);
-    if (totalVotes === 0) {
-      return participants.length > 0 ? Math.round(100 / participants.length) : 0;
-    }
-    return Math.round((count / totalVotes) * 100);
-  }, [getParticipantVoteCount, totalVotes, participants.length]);
+  const getParticipantVotePercent = useCallback(
+    (pId: string) => {
+      const count = getParticipantVoteCount(pId);
+      if (totalVotes === 0) {
+        return participants.length > 0 ? Math.round(100 / participants.length) : 0;
+      }
+      return Math.round((count / totalVotes) * 100);
+    },
+    [getParticipantVoteCount, totalVotes, participants.length]
+  );
 
-  // Sorted by percentage descending
   const sortedParticipants = useMemo(() => {
     return [...participants].sort((a, b) => {
       const pB = getParticipantVotePercent(b.id);
@@ -362,12 +383,11 @@ export default function ContestPageClient({ id: propId }: { id?: string }) {
     });
   }, [participants, getParticipantVotePercent]);
 
-  const INITIAL_LIMIT = 6;
+  const INITIAL_LIMIT = 8;
   const displayedParticipants = showAllEntries
     ? sortedParticipants
     : sortedParticipants.slice(0, INITIAL_LIMIT);
 
-  // Extract up to 3 rules from contest.rules or provide format-specific defaults
   const rulesList = useMemo(() => {
     if (contest?.rules && contest.rules.trim()) {
       const splitLines = contest.rules
@@ -395,28 +415,37 @@ export default function ContestPageClient({ id: propId }: { id?: string }) {
       votedParticipant.submission_data?.name ||
       votedParticipant.profiles?.display_name ||
       votedParticipant.profiles?.username ||
-      'Участник'
+      (isRu ? 'Участник' : 'Participant')
     );
-  }, [votedParticipant]);
+  }, [votedParticipant, isRu]);
 
-  const handleToggleSubscribe = () => {
-    setIsSubscribed((prev) => {
-      const next = !prev;
-      showToast(
-        next
-          ? (isRu ? 'Вы подписались на обновления' : 'Subscribed to updates')
-          : (isRu ? 'Подписка отменена' : 'Unsubscribed')
-      );
-      return next;
-    });
+  const handleToggleSubscribe = async () => {
+    const next = !isSubscribed;
+    setIsSubscribed(next);
+    try {
+      if (next) {
+        await subscribeToContest(id);
+      } else {
+        await unsubscribeFromContest(id);
+      }
+    } catch {}
+    showToast(
+      next
+        ? isRu
+          ? 'Сохранено в профиле'
+          : 'Saved to your profile'
+        : isRu
+        ? 'Удалено из сохранённых'
+        : 'Removed from saved'
+    );
   };
 
   const handleShareContest = async () => {
     if (!contest) return;
     const shareUrl = typeof window !== 'undefined' ? `${window.location.origin}/contest/${contest.id}` : '';
     const shareText = isRu
-      ? `🏆 Конкурс «${contest.title}» в Opinion Net. Проголосуй за лучшие кадры:`
-      : `🏆 Contest "${contest.title}" on Opinion Net. Vote for top entries:`;
+      ? `Конкурс «${contest.title}» в Opinion Net. Проголосуй за лучшие работы:`
+      : `Contest "${contest.title}" on Opinion Net. Vote for top entries:`;
 
     if (typeof navigator !== 'undefined' && navigator.share) {
       try {
@@ -432,8 +461,7 @@ export default function ContestPageClient({ id: propId }: { id?: string }) {
     if (typeof navigator !== 'undefined' && navigator.clipboard) {
       try {
         await navigator.clipboard.writeText(shareUrl);
-        showToast(isRu ? 'Ссылка на конкурс скопирована!' : 'Contest link copied to clipboard!');
-        return;
+        showToast(isRu ? 'Ссылка скопирована' : 'Contest link copied');
       } catch {}
     }
   };
@@ -444,61 +472,71 @@ export default function ContestPageClient({ id: propId }: { id?: string }) {
 
   if (loading) {
     return (
-      <main className="min-h-screen bg-bg text-ink max-w-lg mx-auto p-4 space-y-4 animate-fade-in font-sans">
-        <div className="w-full h-[280px] bg-surface rounded-[18px] animate-pulse border border-line" />
-        <div className="h-8 w-3/4 bg-surface rounded-[14px] animate-pulse border border-line" />
-        <div className="h-20 bg-surface rounded-[18px] animate-pulse border border-line" />
-      </main>
+      <div className="min-h-screen bg-bg text-ink font-sans">
+        <PageHeader backHref="/" />
+        <PageShell size="wide">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8">
+            <div className="lg:col-span-5 space-y-4">
+              <div className="w-full h-[280px] bg-surface rounded-2xl animate-pulse border border-line" />
+              <div className="h-8 w-3/4 bg-surface rounded-xl animate-pulse border border-line" />
+              <div className="h-24 bg-surface rounded-2xl animate-pulse border border-line" />
+            </div>
+            <div className="lg:col-span-7 space-y-3">
+              <div className="h-7 w-44 bg-surface rounded-lg animate-pulse border border-line" />
+              {[1, 2, 3, 4].map((i) => (
+                <div key={i} className="h-22 bg-surface rounded-2xl animate-pulse border border-line" />
+              ))}
+            </div>
+          </div>
+        </PageShell>
+      </div>
     );
   }
 
   if (error || !contest) {
     return (
-      <main className="min-h-screen bg-bg text-ink max-w-lg mx-auto p-6 flex flex-col items-center justify-center text-center font-sans">
-        <div className="w-16 h-16 rounded-full bg-surface border border-line flex items-center justify-center text-2xl mb-4 text-accent">
-          ⚠️
-        </div>
-        <h2 className="text-xl font-bold text-ink font-display">
-          {error === 'Row not found'
-            ? (isRu ? 'Конкурс или дуэль не найдены' : 'Contest or duel not found')
-            : (error || (isRu ? 'Конкурс не найден' : 'Contest not found'))}
-        </h2>
-        <p className="text-xs text-muted mt-2 max-w-xs leading-relaxed">
-          {isRu
-            ? 'Возможно, страница была завершена или перемещена. Вы можете сразу вернуться к ленте.'
-            : 'This entry may have concluded or moved. Return to the active spotlight feed.'}
-        </p>
-        <div className="flex items-center justify-center gap-3 mt-6">
-          <Link
-            href="/"
-            className="px-5 py-2.5 rounded-full bg-accent-solid hover:bg-accent-hover text-white text-xs font-bold transition-all shadow-md active:scale-95 flex items-center gap-1.5"
-          >
-            <span>←</span>
-            <span>{isRu ? 'На главную' : 'Back to Home'}</span>
-          </Link>
-          <button
-            type="button"
-            onClick={handleGoBack}
-            className="px-5 py-2.5 rounded-full bg-surface border border-line-strong text-xs font-bold text-ink hover:bg-surface-2 transition-all active:scale-95"
-          >
-            {isRu ? 'Назад' : 'Go back'}
-          </button>
-        </div>
-      </main>
+      <div className="min-h-screen bg-bg text-ink font-sans flex flex-col">
+        <PageHeader title="Contest" backHref="/" />
+        <PageShell size="narrow" className="flex-1 flex flex-col items-center justify-center text-center py-20">
+          <div className="w-14 h-14 rounded-full bg-surface border border-line flex items-center justify-center mb-4 text-accent">
+            <AlertTriangle size={24} />
+          </div>
+          <h2 className="text-xl font-bold text-ink font-display">
+            {error === 'Row not found'
+              ? isRu
+                ? 'Конкурс или дуэль не найдены'
+                : 'Contest or duel not found'
+              : error || (isRu ? 'Конкурс не найден' : 'Contest not found')}
+          </h2>
+          <p className="text-sm text-muted mt-2 max-w-sm leading-relaxed">
+            {isRu
+              ? 'Возможно, страница была завершена или перемещена. Вы можете вернуться к ленте.'
+              : 'This entry may have concluded or moved. Return to the active spotlight feed.'}
+          </p>
+          <div className="flex items-center justify-center gap-3 mt-6">
+            <Link
+              href="/"
+              className="px-5 py-2.5 rounded-full bg-accent-solid hover:bg-accent-hover text-white text-sm font-semibold transition-all active:scale-95"
+            >
+              {isRu ? 'На главную' : 'Back to Contests'}
+            </Link>
+            <button
+              type="button"
+              onClick={handleGoBack}
+              className="px-5 py-2.5 rounded-full bg-surface border border-line-strong text-sm font-semibold text-ink hover:bg-surface-2 transition-all"
+            >
+              {isRu ? 'Назад' : 'Go back'}
+            </button>
+          </div>
+        </PageShell>
+      </div>
     );
   }
 
-  // Dedicated Battle Details Page (specifically tailored for 1v1 duels and infinite battles)
   if (contest.type === 'battle') {
-    return (
-      <BattleDetailsView
-        battleId={contest.id}
-        onBack={handleGoBack}
-      />
-    );
+    return <BattleDetailsView battleId={contest.id} onBack={handleGoBack} />;
   }
 
-  // Registration Open state (dedicated view for registration tournaments)
   if (contest.status === 'registration') {
     return (
       <RegistrationContestPage
@@ -515,232 +553,222 @@ export default function ContestPageClient({ id: propId }: { id?: string }) {
       ? resolveImageUrl(participants[0].submission_data.photos[0], 'submissions')
       : DEFAULT_COVER);
 
+  const headerActions = (
+    <>
+      <button
+        type="button"
+        onClick={handleShareContest}
+        aria-label={isRu ? 'Поделиться' : 'Share'}
+        className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-line/60 bg-bg/70 text-ink backdrop-blur-md transition-colors hover:bg-surface lg:border-line lg:bg-surface lg:backdrop-blur-none"
+      >
+        <Share2 size={17} strokeWidth={2.2} />
+      </button>
+
+      <button
+        type="button"
+        onClick={handleToggleSubscribe}
+        aria-label={isRu ? 'Подписаться' : 'Subscribe'}
+        className={`grid h-10 w-10 shrink-0 place-items-center rounded-full border backdrop-blur-md transition-colors lg:backdrop-blur-none ${
+          isSubscribed
+            ? 'bg-accent/20 border-accent/50 text-accent-soft'
+            : 'border-line/60 bg-bg/70 hover:bg-surface text-ink lg:border-line lg:bg-surface'
+        }`}
+      >
+        <Bookmark size={17} strokeWidth={2.2} className={isSubscribed ? 'fill-accent' : ''} />
+      </button>
+
+      {isCreator && (
+        <button
+          type="button"
+          onClick={() => setShowStatusSheet(true)}
+          aria-label={isRu ? 'Управление конкурсом' : 'Manage contest'}
+          className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-line/60 bg-bg/70 text-ink backdrop-blur-md transition-colors hover:bg-surface lg:border-line lg:bg-surface lg:backdrop-blur-none"
+        >
+          <MoreHorizontal size={18} strokeWidth={2.2} />
+        </button>
+      )}
+    </>
+  );
+
   return (
-    <main className="min-h-screen bg-bg text-ink font-sans selection:bg-accent/30 pb-28">
+    <div className="min-h-screen bg-bg text-ink font-sans selection:bg-accent/30 pb-24">
+      <PageHeader backHref="/" overlay actions={headerActions} />
+
       {/* Toast Feedback */}
       {toastMessage && (
-        <div className="fixed top-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full bg-surface-2 border border-accent/50 text-accent text-xs font-bold shadow-2xl animate-fade-in pointer-events-none">
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-16 lg:top-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full bg-surface-2 border border-accent/50 text-accent text-xs font-semibold shadow-2xl animate-fade-in pointer-events-none whitespace-nowrap"
+        >
           {toastMessage}
         </div>
       )}
 
-      <div className="max-w-lg mx-auto relative">
-        {/* 1. Full-bleed cover image (~280px tall) */}
-        <div className="relative w-full h-[280px] sm:h-[320px] overflow-hidden bg-surface">
-          <Image
-            src={coverUrl}
-            alt={contest.title}
-            fill
-            priority
-            unoptimized={shouldBeUnoptimized(coverUrl)}
-            className="object-cover"
-            sizes="(max-width: 640px) 100vw, 512px"
-            referrerPolicy="no-referrer"
-          />
+      {/* Dual-Mode Layout: Mobile single-column edge-to-edge cover → Desktop 12-col sticky editorial split */}
+      <main className="mx-auto w-full lg:max-w-[1320px] lg:px-[var(--edge-pad)] lg:py-8">
+        <div className="grid grid-cols-1 lg:grid-cols-12 card-gap lg:gap-8 lg:items-start">
+          {/* ── LEFT COLUMN (Mobile: Top Hero + Details / Desktop: Sticky Contest Brief) ── */}
+          <div className="lg:col-span-5 lg-sticky">
+            {/* Cover Image: Full-bleed on mobile, framed editorial card on desktop */}
+            <div className="relative w-full h-[270px] sm:h-[320px] lg:h-[300px] overflow-hidden bg-surface lg:rounded-2xl lg:border lg:border-line">
+              <Image
+                src={coverUrl}
+                alt={contest.title}
+                fill
+                priority
+                unoptimized={shouldBeUnoptimized(coverUrl)}
+                className="object-cover"
+                sizes="(max-width: 1024px) 100vw, 540px"
+                referrerPolicy="no-referrer"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-bg via-bg/55 to-black/25 lg:from-bg/85 lg:via-transparent lg:to-black/15 pointer-events-none" />
+            </div>
 
-          {/* Bottom gradient fade into page background */}
-          <div className="absolute inset-0 bg-gradient-to-t from-bg via-bg/60 to-black/25 pointer-events-none" />
+            {/* Contest Details Block */}
+            <div className="-mt-8 lg:mt-5 relative z-10 page-edge-pad lg:px-0 space-y-3 md:space-y-4">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.12em] text-accent-soft">
+                  {isRu ? 'Голосование идёт · Вечный конкурс' : 'Voting live · Eternal contest'}
+                </p>
 
-          {/* Cover overlay buttons (no separate top bar) */}
-          <div className="absolute top-4 inset-x-4 flex items-center justify-between z-20 pt-safe">
-            {/* Back button */}
-            <Link
-              href="/"
-              aria-label={isRu ? 'Назад' : 'Back'}
-              className="w-10 h-10 rounded-full bg-scrim hover:bg-surface-2 backdrop-blur-md border border-line flex items-center justify-center text-ink transition-colors cursor-pointer"
-            >
-              <ArrowLeft size={18} strokeWidth={2.4} />
-            </Link>
+                <h1 className="text-[28px] sm:text-[32px] font-bold text-ink leading-tight tracking-tight mt-1.5 font-display">
+                  {contest.title}
+                </h1>
 
-            {/* Right buttons: Share, Bookmark & Manage */}
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleShareContest}
-                aria-label={isRu ? 'Поделиться' : 'Share'}
-                className="w-10 h-10 rounded-full bg-scrim hover:bg-surface-2 backdrop-blur-md border border-line flex items-center justify-center text-ink transition-colors active:scale-95"
-              >
-                <Share2 size={17} strokeWidth={2.4} />
-              </button>
+                {contest.description && (
+                  <p className="text-muted text-sm leading-relaxed mt-2">
+                    {contest.description}
+                  </p>
+                )}
+              </div>
 
-              <button
-                type="button"
-                onClick={handleToggleSubscribe}
-                aria-label={isRu ? 'Подписаться' : 'Subscribe'}
-                className={`w-10 h-10 rounded-full backdrop-blur-md border flex items-center justify-center transition-colors ${
-                  isSubscribed
-                    ? 'bg-accent/20 border-accent/40 text-accent-soft'
-                    : 'bg-scrim hover:bg-surface-2 border-line text-ink'
-                }`}
-              >
-                <Bookmark size={18} strokeWidth={2.4} className={isSubscribed ? 'fill-accent' : ''} />
-              </button>
+              {/* 3-Cell Stats Strip */}
+              <div className="rounded-2xl bg-surface border border-line p-3.5 grid grid-cols-3 divide-x divide-line">
+                <div className="px-3 flex flex-col justify-between">
+                  <div>
+                    <div className="text-base sm:text-lg font-bold text-ink tabular-nums font-display">
+                      {participants.length} / {contest.max_participants || 50}
+                    </div>
+                    <div className="text-[11px] text-muted mt-0.5">
+                      {isRu ? 'участников' : 'participants'}
+                    </div>
+                  </div>
+                  <div className="w-full h-1 bg-surface-2 rounded-full overflow-hidden mt-2">
+                    <div
+                      className="h-full bg-accent rounded-full transition-all duration-500"
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          Math.max(4, Math.round((participants.length / (contest.max_participants || 50)) * 100))
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                </div>
 
-              {isCreator && (
+                <div className="px-3 flex flex-col justify-center">
+                  <div className="text-base sm:text-lg font-bold text-ink font-display">
+                    {isRu ? 'Вечный' : 'Eternal'}
+                  </div>
+                  <div className="text-[11px] text-muted mt-0.5">
+                    {isRu ? 'формат' : 'format'}
+                  </div>
+                </div>
+
+                <div className="px-3 flex flex-col justify-center">
+                  <div className="text-base sm:text-lg font-bold text-ink font-display tabular-nums">
+                    {totalVotes > 0 ? totalVotes.toLocaleString() : 'Live'}
+                  </div>
+                  <div className="text-[11px] text-muted mt-0.5">
+                    {totalVotes > 0 ? (isRu ? 'голосов' : 'votes') : isRu ? 'рейтинг' : 'rating'}
+                  </div>
+                </div>
+              </div>
+
+              {/* Rules */}
+              <div className="space-y-2 py-0.5">
+                {rulesList.map((rule, idx) => (
+                  <div key={idx} className="flex items-start gap-2.5 text-xs sm:text-[13px] text-ink/90 leading-snug">
+                    <Check size={15} className="text-accent shrink-0 mt-0.5" strokeWidth={2.6} />
+                    <span>{rule}</span>
+                  </div>
+                ))}
+              </div>
+
+              {/* Primary CTA Row */}
+              <div className="flex items-center gap-3 pt-1">
+                <Link
+                  href={`/apply/${contest.id}`}
+                  className="flex-1 h-12 rounded-xl bg-accent-solid hover:bg-accent-hover active:scale-[0.99] text-white font-semibold text-sm flex items-center justify-center transition-all shadow-md whitespace-nowrap"
+                >
+                  {isRu ? 'Добавить работу' : 'Add entry'}
+                </Link>
+
                 <button
                   type="button"
-                  onClick={() => setShowStatusSheet(true)}
-                  aria-label={isRu ? 'Управление конкурсом' : 'Manage contest'}
-                  className="w-10 h-10 rounded-full bg-scrim hover:bg-surface-2 backdrop-blur-md border border-line flex items-center justify-center text-ink transition-colors"
+                  onClick={handleToggleSubscribe}
+                  className={`h-12 px-5 rounded-xl border text-sm font-semibold transition-all shrink-0 whitespace-nowrap ${
+                    isSubscribed
+                      ? 'bg-accent/15 border-accent/40 text-accent-soft'
+                      : 'bg-surface hover:bg-surface-2 border-line text-ink'
+                  }`}
                 >
-                  <MoreHorizontal size={18} strokeWidth={2.4} />
+                  {isSubscribed
+                    ? isRu
+                      ? 'Вы подписаны'
+                      : 'Subscribed'
+                    : isRu
+                    ? 'Подписаться'
+                    : 'Subscribe'}
                 </button>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* 2. Header block overlapping cover bottom (-mt-8) */}
-        <div className="-mt-8 relative z-10 px-4 space-y-4">
-          <div>
-            {/* Small status line with pulsing brass dot */}
-            <div className="flex items-center gap-2 text-xs font-semibold text-accent-soft">
-              <span className="w-2 h-2 rounded-full bg-accent animate-pulse shrink-0" />
-              <span>
-                {isRu ? 'Голосование идёт · вечный конкурс' : 'Voting is live · Eternal contest'}
-              </span>
-            </div>
-
-            {/* Title */}
-            <h1 className="text-[30px] font-bold text-ink leading-tight tracking-tight mt-1.5 font-display">
-              {contest.title}
-            </h1>
-
-            {/* Description */}
-            {contest.description && (
-              <p className="text-muted text-sm leading-relaxed line-clamp-2 mt-1">
-                {contest.description}
-              </p>
-            )}
-
-            {/* Sponsor & Prize Pool showcase strip */}
-            <div className="flex items-center gap-2 px-3.5 py-2 mt-3 rounded-[14px] bg-accent/10 border border-accent/25 text-accent-soft text-xs font-semibold shadow-sm">
-              <Trophy size={15} className="text-accent shrink-0" />
-              <div className="truncate">
-                <span>{isRu ? 'Призовой фонд: 100 000 ₽' : 'Prize Pool: $1,500'}</span>
-                <span className="mx-2 text-muted">·</span>
-                <span className="text-muted font-normal">{isRu ? 'Спонсор: Alpha Creator Fund' : 'Partner: Alpha Creator Fund'}</span>
               </div>
             </div>
           </div>
 
-          {/* 3. Compact stats strip (3 cells) */}
-          <div className="rounded-[18px] bg-surface border border-line p-3.5 grid grid-cols-3 divide-x divide-line">
-            {/* Cell 1: Participants with thin brass progress bar */}
-            <div className="px-3 flex flex-col justify-between">
+          {/* ── RIGHT COLUMN (Ranked Entries Leaderboard & Voting) ── */}
+          <div className="lg:col-span-7 page-edge-pad lg:px-0 pt-5 lg:pt-0 space-y-3 md:space-y-4">
+            <div className="flex items-baseline justify-between border-b border-line pb-3">
               <div>
-                <div className="text-base sm:text-lg font-bold text-ink tabular-nums font-display">
-                  {participants.length} / {contest.max_participants || 50}
-                </div>
-                <div className="text-[11px] text-muted mt-0.5">
-                  {isRu ? 'участников' : 'participants'}
-                </div>
+                <h2 className="text-xl sm:text-2xl font-bold text-ink tracking-tight font-display">
+                  {isRu ? 'Популярные работы' : 'Popular entries'}
+                </h2>
+                <p className="text-xs text-muted mt-0.5">
+                  {isRu
+                    ? 'Нажмите на фото для просмотра или проголосуйте прямо в списке'
+                    : 'Click any photo to inspect full size, or cast your vote directly'}
+                </p>
               </div>
-              <div className="w-full h-1 bg-surface-2 rounded-full overflow-hidden mt-2">
-                <div
-                  className="h-full bg-accent rounded-full transition-all duration-500"
-                  style={{
-                    width: `${Math.min(
-                      100,
-                      Math.max(4, Math.round((participants.length / (contest.max_participants || 50)) * 100))
-                    )}%`,
-                  }}
-                />
-              </div>
-            </div>
-
-            {/* Cell 2: Contest format */}
-            <div className="px-3 flex flex-col justify-center">
-              <div className="text-base sm:text-lg font-bold text-ink font-display">
-                {isRu ? 'Вечный' : 'Eternal'}
-              </div>
-              <div className="text-[11px] text-muted mt-0.5">
-                {isRu ? 'формат' : 'format'}
-              </div>
-            </div>
-
-            {/* Cell 3: Rating mode */}
-            <div className="px-3 flex flex-col justify-center">
-              <div className="text-base sm:text-lg font-bold text-ink font-display">
-                Live
-              </div>
-              <div className="text-[11px] text-muted mt-0.5">
-                {isRu ? 'рейтинг' : 'rating'}
-              </div>
-            </div>
-          </div>
-
-          {/* 4. Rules: max 3 bullet lines with brass check marks */}
-          <div className="space-y-2 py-0.5">
-            {rulesList.map((rule, idx) => (
-              <div key={idx} className="flex items-start gap-2.5 text-xs text-ink leading-snug">
-                <Check size={16} className="text-accent shrink-0 mt-0.5" strokeWidth={2.8} />
-                <span>{rule}</span>
-              </div>
-            ))}
-          </div>
-
-          {/* 5. Primary CTA row */}
-          <div className="flex items-center gap-3 pt-1">
-            <Link
-              href={`/apply/${contest.id}`}
-              className="flex-1 h-[50px] rounded-[18px] bg-accent-solid hover:bg-accent-hover active:scale-[0.99] text-white font-bold text-sm flex items-center justify-center transition-all shadow-md"
-            >
-              {isRu ? 'Добавить работу' : 'Add entry'}
-            </Link>
-
-            <button
-              type="button"
-              onClick={handleToggleSubscribe}
-              className={`h-[50px] px-6 rounded-[18px] border text-sm font-semibold transition-all shrink-0 ${
-                isSubscribed
-                  ? 'bg-accent/15 border-accent/40 text-accent-soft'
-                  : 'bg-surface hover:bg-surface-2 border-line text-ink'
-              }`}
-            >
-              {isSubscribed ? (isRu ? 'Вы подписаны' : 'Subscribed') : (isRu ? 'Подписаться' : 'Subscribe')}
-            </button>
-          </div>
-
-          {/* 6. Popular entries / Competitors section */}
-          <div className="pt-2 space-y-3">
-            <div className="flex items-baseline justify-between">
-              <h2 className="text-xl font-bold text-ink tracking-tight font-display">
-                {isRu ? 'Популярные работы' : 'Popular entries'}
-              </h2>
-              <span className="text-xs text-muted font-medium">
-                {isRu ? 'Рейтинг сообщества' : 'Community rating'}
+              <span className="text-xs text-muted font-medium whitespace-nowrap shrink-0">
+                {participants.length} {isRu ? 'работ' : 'entries'}
               </span>
             </div>
 
-            {/* Inline note if user has voted */}
             {votedParticipant && (
-              <div className="rounded-[18px] bg-accent/10 border border-accent/30 text-accent-soft p-3.5 text-xs font-medium leading-relaxed animate-fade-in flex items-center justify-between gap-2">
-                <span>
-                  {isRu
-                    ? `Вы проголосовали за «${votedParticipantName}». Нажмите ещё раз, чтобы отменить.`
-                    : `You voted for «${votedParticipantName}». Tap again to undo.`}
-                </span>
+              <div className="rounded-xl bg-accent/10 border border-accent/30 text-accent-soft px-4 py-3 text-xs sm:text-sm font-medium leading-relaxed animate-fade-in">
+                {isRu
+                  ? `Вы проголосовали за «${votedParticipantName}». Нажмите ещё раз, чтобы отменить.`
+                  : `You voted for "${votedParticipantName}". Tap your vote again to undo.`}
               </div>
             )}
 
-            {/* Entries empty state */}
             {participants.length === 0 ? (
-              <div className="p-8 text-center rounded-[18px] bg-surface border border-line space-y-3">
-                <div className="text-3xl">📷</div>
-                <p className="text-xs text-muted">
+              <div className="p-10 text-center rounded-2xl bg-surface border border-line space-y-3">
+                <div className="mx-auto w-12 h-12 rounded-full bg-surface-2 border border-line flex items-center justify-center text-muted">
+                  <Camera size={22} />
+                </div>
+                <p className="text-sm text-muted">
                   {isRu ? 'В конкурсе пока нет работ' : 'No entries submitted yet.'}
                 </p>
                 <Link
                   href={`/apply/${contest.id}`}
-                  className="inline-block px-4 py-2 rounded-full bg-accent-solid hover:bg-accent-hover text-white text-xs font-bold shadow"
+                  className="inline-flex px-5 py-2.5 rounded-full bg-accent-solid hover:bg-accent-hover text-white text-xs font-semibold shadow transition-colors"
                 >
                   {isRu ? 'Добавить первую работу' : 'Submit first entry'}
                 </Link>
               </div>
             ) : (
-              /* Compact Ranked List (~80px per row) */
-              <div className="space-y-2.5">
+              <div className="flex flex-col card-gap">
                 {displayedParticipants.map((p, idx) => {
                   const rank = idx + 1;
                   const isVoted = userVotedParticipantId === p.id;
@@ -748,7 +776,7 @@ export default function ContestPageClient({ id: propId }: { id?: string }) {
                   const rawPhoto = p.submission_data?.photos?.[0];
                   const photoUrl = rawPhoto
                     ? resolveImageUrl(rawPhoto, 'submissions')
-                    : 'https://images.unsplash.com/photo-1506744038136-46273834b3fb?w=400';
+                    : DEFAULT_COVER;
                   const name =
                     p.submission_data?.name ||
                     p.profiles?.display_name ||
@@ -761,19 +789,24 @@ export default function ContestPageClient({ id: propId }: { id?: string }) {
                     <div
                       key={p.id}
                       onClick={() => setExpandedRowId(isExpanded ? null : p.id)}
-                      className={`rounded-[18px] bg-surface border p-3 flex items-center gap-3 transition-colors cursor-pointer select-none ${
+                      className={`rounded-2xl bg-surface border p-3 sm:p-3.5 flex items-center gap-3 sm:gap-4 transition-colors cursor-pointer select-none ${
                         isVoted ? 'border-accent ring-1 ring-accent/30' : 'border-line hover:border-line-strong'
                       }`}
                     >
                       {/* Rank */}
-                      <div className="w-5 text-center shrink-0">
-                        <span className={`text-sm font-bold font-display ${isVoted ? 'text-accent' : 'text-muted'}`}>
+                      <div className="w-6 text-center shrink-0">
+                        <span
+                          className={`text-sm sm:text-base font-bold font-display tabular-nums ${
+                            rank === 1 || isVoted ? 'text-accent' : 'text-muted'
+                          }`}
+                        >
                           {rank}
                         </span>
                       </div>
 
-                      {/* 64x64 Rounded Thumbnail */}
-                      <div
+                      {/* Thumbnail */}
+                      <button
+                        type="button"
                         onClick={(e) => {
                           e.stopPropagation();
                           const submissionPhotos =
@@ -801,7 +834,8 @@ export default function ContestPageClient({ id: propId }: { id?: string }) {
                             onVote: () => handleToggleVote(p.id),
                           });
                         }}
-                        className="w-16 h-16 rounded-[12px] overflow-hidden shrink-0 relative bg-surface-2 border border-line hover:opacity-90 transition-opacity"
+                        aria-label={`Inspect ${name}`}
+                        className="w-16 h-16 lg:w-[72px] lg:h-[72px] rounded-xl overflow-hidden shrink-0 relative bg-surface-2 border border-line hover:opacity-90 transition-opacity"
                       >
                         <Image
                           src={photoUrl}
@@ -809,19 +843,19 @@ export default function ContestPageClient({ id: propId }: { id?: string }) {
                           fill
                           unoptimized={shouldBeUnoptimized(photoUrl)}
                           className="object-cover"
-                          sizes="64px"
+                          sizes="72px"
                           referrerPolicy="no-referrer"
                         />
-                      </div>
+                      </button>
 
-                      {/* Name / Caption / Thin Progress Bar */}
+                      {/* Name / Caption / Progress Bar */}
                       <div className="flex-1 min-w-0 pr-1">
-                        <div className="text-sm font-bold text-ink truncate font-display">
+                        <div className="text-sm sm:text-[15px] font-bold text-ink truncate font-display">
                           {name}
                         </div>
                         {desc ? (
                           <p
-                            className={`text-xs text-muted mt-0.5 leading-snug transition-all ${
+                            className={`text-xs sm:text-[13px] text-muted mt-0.5 leading-snug transition-all ${
                               isExpanded ? 'line-clamp-5' : 'line-clamp-1'
                             }`}
                           >
@@ -829,8 +863,7 @@ export default function ContestPageClient({ id: propId }: { id?: string }) {
                           </p>
                         ) : null}
 
-                        {/* Thin progress bar */}
-                        <div className="w-full h-1 bg-surface-2 rounded-full overflow-hidden mt-2">
+                        <div className="w-full h-1.5 bg-surface-2 rounded-full overflow-hidden mt-2.5">
                           <div
                             className="h-full bg-accent rounded-full transition-all duration-300"
                             style={{ width: `${percent}%` }}
@@ -838,9 +871,9 @@ export default function ContestPageClient({ id: propId }: { id?: string }) {
                         </div>
                       </div>
 
-                      {/* Right: Percent + Small Pill Vote Button */}
+                      {/* Right: Percent + Vote Button */}
                       <div className="shrink-0 flex flex-col items-end gap-1.5 pl-1">
-                        <span className="text-base font-bold text-ink tabular-nums leading-none font-display">
+                        <span className="text-base sm:text-lg font-bold text-ink tabular-nums leading-none font-display">
                           {percent}%
                         </span>
                         <button
@@ -850,7 +883,7 @@ export default function ContestPageClient({ id: propId }: { id?: string }) {
                             handleToggleVote(p.id);
                           }}
                           disabled={submittingVoteId === p.id}
-                          className={`text-xs font-bold rounded-full px-3 py-1 transition-all active:scale-95 flex items-center gap-1 ${
+                          className={`text-xs font-semibold rounded-full px-3.5 py-1.5 transition-all active:scale-95 flex items-center gap-1 whitespace-nowrap ${
                             isVoted
                               ? 'bg-accent text-on-accent hover:bg-accent-soft'
                               : 'border border-accent/60 text-accent hover:bg-accent/10'
@@ -866,7 +899,7 @@ export default function ContestPageClient({ id: propId }: { id?: string }) {
                         </button>
                       </div>
 
-                      {/* Small per-row "⋯" menu (owner/creator only) */}
+                      {/* Owner/Creator Row Actions */}
                       {(isCreator || (user && p.user_id === user.id)) && (
                         <div className="shrink-0 relative">
                           <button
@@ -876,14 +909,14 @@ export default function ContestPageClient({ id: propId }: { id?: string }) {
                               setMenuOpenId(menuOpenId === p.id ? null : p.id);
                             }}
                             aria-label="Actions"
-                            className="w-7 h-7 rounded-full flex items-center justify-center text-muted hover:text-ink hover:bg-surface-2 transition-colors"
+                            className="w-8 h-8 rounded-full flex items-center justify-center text-muted hover:text-ink hover:bg-surface-2 transition-colors"
                           >
-                            <MoreHorizontal size={14} />
+                            <MoreHorizontal size={15} />
                           </button>
                           {menuOpenId === p.id && (
                             <div
                               onClick={(e) => e.stopPropagation()}
-                              className="absolute right-0 top-8 z-30 bg-surface-2 border border-line rounded-xl shadow-xl p-1 min-w-[130px] animate-fade-in"
+                              className="absolute right-0 top-9 z-30 bg-surface-2 border border-line rounded-xl shadow-xl p-1 min-w-[136px] animate-fade-in"
                             >
                               <button
                                 type="button"
@@ -891,9 +924,9 @@ export default function ContestPageClient({ id: propId }: { id?: string }) {
                                   setMenuOpenId(null);
                                   handleDeleteCompetitor(p.id);
                                 }}
-                                className="w-full text-left px-3 py-1.5 text-xs font-medium text-danger hover:bg-danger/10 rounded-lg transition-colors flex items-center gap-2"
+                                className="w-full text-left px-3 py-2 text-xs font-medium text-danger hover:bg-danger/10 rounded-lg transition-colors flex items-center gap-2"
                               >
-                                <Trash2 size={12} />
+                                <Trash2 size={13} />
                                 <span>{isRu ? 'Удалить' : 'Remove'}</span>
                               </button>
                             </div>
@@ -906,37 +939,36 @@ export default function ContestPageClient({ id: propId }: { id?: string }) {
               </div>
             )}
 
-            {/* Show all / Show fewer button (for eternal/standard contests with many entries) */}
             {sortedParticipants.length > INITIAL_LIMIT && (
-              <div className="pt-2 text-center">
+              <div className="pt-2">
                 <button
                   type="button"
                   onClick={() => setShowAllEntries((prev) => !prev)}
-                  className="w-full py-3 rounded-[18px] bg-surface hover:bg-surface-2 border border-line text-xs font-bold text-ink transition-colors"
+                  className="w-full py-3 rounded-xl bg-surface hover:bg-surface-2 border border-line text-xs sm:text-sm font-semibold text-ink transition-colors"
                 >
                   {showAllEntries
-                    ? (isRu ? 'Свернуть' : 'Show fewer')
-                    : (isRu
-                        ? `Показать все работы (${sortedParticipants.length})`
-                        : `Show all entries (${sortedParticipants.length})`)}
+                    ? isRu
+                      ? 'Свернуть список'
+                      : 'Show fewer entries'
+                    : isRu
+                    ? `Показать все работы (${sortedParticipants.length})`
+                    : `Show all entries (${sortedParticipants.length})`}
                 </button>
               </div>
             )}
           </div>
         </div>
-      </div>
+      </main>
 
-      {/* ── Status Switching Bottom Sheet (Opened from cover "⋯" button) ── */}
+      {/* ── Status Switching Sheet (Bottom Sheet on Mobile, Centered Modal on Desktop) ── */}
       {showStatusSheet && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center">
-          {/* Backdrop */}
+        <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center md:p-4">
           <div
             className="absolute inset-0 bg-scrim backdrop-blur-xs transition-opacity"
             onClick={() => setShowStatusSheet(false)}
           />
 
-          {/* Sheet */}
-          <div className="relative w-full max-w-lg bg-surface-2 border-t border-line rounded-t-[24px] p-6 space-y-4 z-10 animate-fade-in pb-safe text-ink">
+          <div className="relative w-full max-w-lg bg-surface-2 border-t md:border border-line rounded-t-[24px] md:rounded-[24px] p-6 space-y-4 z-10 animate-fade-in pb-safe md:pb-6 text-ink shadow-2xl">
             <div className="flex items-center justify-between border-b border-line pb-3">
               <div>
                 <h3 className="text-base font-bold text-ink font-display">
@@ -949,60 +981,63 @@ export default function ContestPageClient({ id: propId }: { id?: string }) {
               <button
                 type="button"
                 onClick={() => setShowStatusSheet(false)}
-                className="w-8 h-8 rounded-full bg-surface hover:bg-surface-2 border border-line flex items-center justify-center text-muted hover:text-ink"
+                aria-label="Close"
+                className="w-9 h-9 rounded-full bg-surface hover:bg-surface-2 border border-line flex items-center justify-center text-muted hover:text-ink"
               >
                 <X size={16} />
               </button>
             </div>
 
             <div className="space-y-2">
-              {[
-                {
-                  key: 'active',
-                  labelRu: 'Активно (голосование)',
-                  labelEn: 'Active (Voting)',
-                  descRu: 'Открыто для голосования пользователей',
-                  descEn: 'Open for live user voting',
-                },
-                {
-                  key: 'registration',
-                  labelRu: 'Регистрация открыта',
-                  labelEn: 'Registration open',
-                  descRu: 'Приём заявок участников',
-                  descEn: 'Open for entry submissions',
-                },
-                {
-                  key: 'paused',
-                  labelRu: 'Приостановлен (пауза)',
-                  labelEn: 'Paused',
-                  descRu: 'Временно на паузе',
-                  descEn: 'Temporarily on hold',
-                },
-                {
-                  key: 'blocked',
-                  labelRu: 'На проверке / скрыт',
-                  labelEn: 'Flagged / Caution',
-                  descRu: 'Скрыт из общей ленты с плашкой',
-                  descEn: 'Unlisted with caution badge',
-                },
-                {
-                  key: 'completed',
-                  labelRu: 'Завершён',
-                  labelEn: 'Completed',
-                  descRu: 'Итоги подведены',
-                  descEn: 'Finished and archived',
-                },
-              ].map((opt) => {
+              {(
+                [
+                  {
+                    key: 'active',
+                    labelRu: 'Активно (голосование)',
+                    labelEn: 'Active (Voting)',
+                    descRu: 'Открыто для голосования пользователей',
+                    descEn: 'Open for live user voting',
+                  },
+                  {
+                    key: 'registration',
+                    labelRu: 'Регистрация открыта',
+                    labelEn: 'Registration open',
+                    descRu: 'Приём заявок участников',
+                    descEn: 'Open for entry submissions',
+                  },
+                  {
+                    key: 'paused',
+                    labelRu: 'Приостановлен (пауза)',
+                    labelEn: 'Paused',
+                    descRu: 'Временно на паузе',
+                    descEn: 'Temporarily on hold',
+                  },
+                  {
+                    key: 'blocked',
+                    labelRu: 'На проверке / скрыт',
+                    labelEn: 'Flagged / Caution',
+                    descRu: 'Скрыт из общей ленты с плашкой',
+                    descEn: 'Unlisted with caution badge',
+                  },
+                  {
+                    key: 'completed',
+                    labelRu: 'Завершён',
+                    labelEn: 'Completed',
+                    descRu: 'Итоги подведены',
+                    descEn: 'Finished and archived',
+                  },
+                ] as const
+              ).map((opt) => {
                 const isCurrent = contest.status === opt.key;
                 return (
                   <button
                     key={opt.key}
                     type="button"
                     onClick={() => {
-                      handleChangeStatus(opt.key);
+                      handleChangeStatus(opt.key as Contest['status']);
                       setShowStatusSheet(false);
                     }}
-                    className={`w-full p-3.5 rounded-[18px] border text-left flex items-center justify-between transition-colors ${
+                    className={`w-full p-3.5 rounded-xl border text-left flex items-center justify-between transition-colors ${
                       isCurrent
                         ? 'border-accent bg-accent/15'
                         : 'border-line bg-surface hover:bg-surface-2'
@@ -1012,7 +1047,7 @@ export default function ContestPageClient({ id: propId }: { id?: string }) {
                       <div className={`text-sm font-bold ${isCurrent ? 'text-accent font-display' : 'text-ink'}`}>
                         {isRu ? opt.labelRu : opt.labelEn}
                       </div>
-                      <div className="text-[11px] text-muted mt-0.5">
+                      <div className="text-xs text-muted mt-0.5">
                         {isRu ? opt.descRu : opt.descEn}
                       </div>
                     </div>
@@ -1026,7 +1061,6 @@ export default function ContestPageClient({ id: propId }: { id?: string }) {
               })}
             </div>
 
-            {/* Creator direct add competitor action */}
             <div className="pt-2 border-t border-line">
               <button
                 type="button"
@@ -1034,7 +1068,7 @@ export default function ContestPageClient({ id: propId }: { id?: string }) {
                   setShowStatusSheet(false);
                   setShowAddModal(true);
                 }}
-                className="w-full py-3 rounded-[18px] bg-surface hover:bg-surface-2 border border-line-strong text-xs font-bold text-ink transition-colors flex items-center justify-center gap-2"
+                className="w-full py-3 rounded-xl bg-surface hover:bg-surface-2 border border-line-strong text-xs font-semibold text-ink transition-colors flex items-center justify-center gap-2"
               >
                 <Plus size={14} />
                 <span>{isRu ? 'Добавить участника напрямую' : 'Directly add competitor'}</span>
@@ -1056,7 +1090,8 @@ export default function ContestPageClient({ id: propId }: { id?: string }) {
               <button
                 type="button"
                 onClick={() => setShowAddModal(false)}
-                className="w-7 h-7 rounded-full bg-surface-2 border border-line flex items-center justify-center text-muted hover:text-ink"
+                aria-label="Close"
+                className="w-8 h-8 rounded-full bg-surface-2 border border-line flex items-center justify-center text-muted hover:text-ink"
               >
                 <X size={14} />
               </button>
@@ -1064,7 +1099,7 @@ export default function ContestPageClient({ id: propId }: { id?: string }) {
 
             <form onSubmit={handleAddCompetitor} className="space-y-3.5">
               <div>
-                <label className="text-[11px] font-semibold text-muted block mb-1">
+                <label className="text-xs font-semibold text-muted block mb-1">
                   {isRu ? 'Имя участника / название работы *' : 'Name / Title *'}
                 </label>
                 <input
@@ -1072,27 +1107,27 @@ export default function ContestPageClient({ id: propId }: { id?: string }) {
                   placeholder={isRu ? 'например, Участник 1' : 'e.g. Challenger 1'}
                   value={newCompName}
                   onChange={(e) => setNewCompName(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-[14px] bg-bg border border-line text-xs text-ink focus:outline-none focus:border-accent"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-bg border border-line text-sm text-ink focus:outline-none focus:border-accent"
                   required
                 />
               </div>
 
               <div>
-                <label className="text-[11px] font-semibold text-muted block mb-1">
+                <label className="text-xs font-semibold text-muted block mb-1">
                   {isRu ? 'Ссылка на фото *' : 'Photo URL *'}
                 </label>
                 <input
                   type="text"
-                  placeholder="https://images.unsplash.com/..."
+                  placeholder="https://..."
                   value={newCompPhoto}
                   onChange={(e) => setNewCompPhoto(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-[14px] bg-bg border border-line text-xs text-ink focus:outline-none focus:border-accent"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-bg border border-line text-sm text-ink focus:outline-none focus:border-accent"
                   required
                 />
               </div>
 
               <div>
-                <label className="text-[11px] font-semibold text-muted block mb-1">
+                <label className="text-xs font-semibold text-muted block mb-1">
                   {isRu ? 'Описание работы (необязательно)' : 'Description / Story (optional)'}
                 </label>
                 <textarea
@@ -1100,7 +1135,7 @@ export default function ContestPageClient({ id: propId }: { id?: string }) {
                   placeholder={isRu ? 'Пара слов о кадре...' : 'A few words about the photo...'}
                   value={newCompDesc}
                   onChange={(e) => setNewCompDesc(e.target.value)}
-                  className="w-full px-3.5 py-2 rounded-[14px] bg-bg border border-line text-xs text-ink focus:outline-none focus:border-accent resize-none"
+                  className="w-full px-3.5 py-2 rounded-xl bg-bg border border-line text-sm text-ink focus:outline-none focus:border-accent resize-none"
                 />
               </div>
 
@@ -1108,16 +1143,16 @@ export default function ContestPageClient({ id: propId }: { id?: string }) {
                 <button
                   type="button"
                   onClick={() => setShowAddModal(false)}
-                  className="px-4 py-2 rounded-[14px] bg-surface-2 border border-line text-xs font-semibold text-muted hover:text-ink"
+                  className="px-4 py-2 rounded-xl bg-surface-2 border border-line text-xs font-semibold text-muted hover:text-ink"
                 >
                   {isRu ? 'Отмена' : 'Cancel'}
                 </button>
                 <button
                   type="submit"
                   disabled={addingComp}
-                  className="px-4 py-2 rounded-[14px] bg-accent-solid hover:bg-accent-hover text-white text-xs font-bold transition-colors shadow"
+                  className="px-4 py-2 rounded-xl bg-accent-solid hover:bg-accent-hover text-white text-xs font-semibold transition-colors shadow"
                 >
-                  {addingComp ? '...' : (isRu ? 'Добавить' : 'Add')}
+                  {addingComp ? '...' : isRu ? 'Добавить' : 'Add'}
                 </button>
               </div>
             </form>
@@ -1125,13 +1160,12 @@ export default function ContestPageClient({ id: propId }: { id?: string }) {
         </div>
       )}
 
-      {/* ── Contest Participant Details Modal (with Swipe Carousel) ── */}
       {lightboxData && (
         <ContestParticipantModal
           {...lightboxData}
           onClose={() => setLightboxData(null)}
         />
       )}
-    </main>
+    </div>
   );
 }

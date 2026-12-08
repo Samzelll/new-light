@@ -628,39 +628,39 @@ function HomePageContent() {
       <div
         className={`w-full flex flex-col bg-bg relative transition-all duration-300 ${
           mainTab === 'contests'
-            ? 'max-w-[1440px] mx-auto min-h-0 pb-8 md:pb-24 px-3 sm:px-6 lg:px-8'
-            : 'max-w-md md:max-w-lg lg:max-w-2xl mx-auto h-app pb-0 overflow-hidden'
+            ? 'max-w-[1600px] mx-auto min-h-0 pb-10 md:pb-20 page-edge-pad'
+            : 'w-full max-w-none mx-auto h-app pb-0 overflow-hidden'
         }`}
       >
 
-        {/* ── Active Filter Badges Bar (visible when filters applied) ── */}
+        {/* ── Active Filter Summary Strip (visible when filters applied) ── */}
         {hasActiveFilters && (
-          <div className="px-3 py-1.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar text-xs border-b border-line bg-surface">
-            <span className="text-accent font-bold shrink-0">Filters:</span>
+          <div className="px-2.5 sm:px-3 py-2 flex items-center gap-2 overflow-x-auto no-scrollbar text-xs border-b border-line bg-bg/90">
+            <span className="text-accent font-semibold shrink-0">Active:</span>
             {appliedSearch && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-surface-2 border border-line text-muted">
-                «{appliedSearch}»
+              <span className="text-ink shrink-0">
+                &ldquo;{appliedSearch}&rdquo;
               </span>
             )}
             {onlySubscribed && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-accent/15 text-accent-soft border border-accent/30 font-semibold">
-                ⭐ Following
+              <span className="text-accent-soft font-medium shrink-0">
+                Following
               </span>
             )}
             {sortBy !== 'popular' && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-surface-2 border border-line text-muted">
-                {sortBy === 'newest' ? 'Newest' : sortBy === 'for_you' ? 'For You' : 'Ending Soon'}
+              <span className="text-muted shrink-0">
+                · {sortBy === 'newest' ? 'Newest' : sortBy === 'for_you' ? 'For You' : 'Ending Soon'}
               </span>
             )}
             {selectedTags.map((tag) => (
-              <span key={tag} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-surface-2 border border-line text-muted">
-                #{tag}
+              <span key={tag} className="text-muted shrink-0">
+                · {tag}
               </span>
             ))}
             <button
               type="button"
               onClick={handleResetFilters}
-              className="text-muted hover:text-ink shrink-0 ml-auto flex items-center gap-1 text-[11px] underline"
+              className="text-accent hover:text-accent-soft font-medium shrink-0 ml-auto underline underline-offset-2"
             >
               Reset
             </button>
@@ -676,7 +676,7 @@ function HomePageContent() {
             initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.22, ease: 'easeOut' }}
-            className="flex-1 px-1 sm:px-0 pt-2"
+            className="flex-1 pt-2 sm:pt-3"
           >
             {loadingContests ? (
               <ContestGridSkeleton count={6} />
@@ -768,251 +768,237 @@ function HomePageContent() {
           </motion.main>
         )}
         {/* ══════════════════════════════════════════════════════════════════ */}
-        {/* ── SEARCH & FILTER BOTTOM SHEET (Modal) ────────────────────────── */}
+        {/* ── SEARCH & FILTER PANEL (Bottom Sheet mobile / Right Drawer lg) ─ */}
         {/* ══════════════════════════════════════════════════════════════════ */}
         {filtersOpen && (
-          <div className="fixed inset-0 z-50 bg-scrim backdrop-blur-xs flex flex-col justify-end animate-fade-in">
+          <div
+            className="fixed inset-0 z-50 bg-scrim backdrop-blur-[2px] flex flex-col justify-end lg:flex-row lg:justify-end animate-fade-in"
+            onClick={closeFilters}
+          >
             <div
-              className="w-full max-w-md mx-auto bg-surface-2 border-t border-line rounded-t-3xl p-5 max-h-[85vh] overflow-y-auto space-y-5 animate-slide-up"
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-lg mx-auto lg:mx-0 lg:w-[24rem] lg:max-w-none bg-surface-2 border-t lg:border-t-0 lg:border-l border-line rounded-t-3xl lg:rounded-none flex flex-col max-h-[85vh] lg:max-h-none lg:h-full shadow-2xl animate-slide-up lg:animate-fade-in"
               role="dialog"
               aria-modal="true"
               aria-label="Search and filters"
             >
-              {/* Sheet Header */}
-              <div className="flex items-center justify-between pb-3 border-b border-line">
+              {/* Header */}
+              <div className="flex shrink-0 items-center justify-between px-5 py-4 border-b border-line">
                 <div className="flex items-center gap-2">
-                  <SlidersHorizontal size={18} className="text-accent" strokeWidth={2.5} />
-                  <h3 className="text-base font-display font-bold text-ink">
-                    Search & Filters
+                  <SlidersHorizontal size={17} className="text-accent" strokeWidth={2.2} />
+                  <h3 className="text-title font-display font-semibold text-ink">
+                    Filter &amp; Sort
                   </h3>
                 </div>
                 <button
                   type="button"
                   onClick={closeFilters}
                   aria-label="Close filters"
-                  className="w-8 h-8 rounded-full text-muted hover:text-ink flex items-center justify-center transition-colors"
+                  className="w-10 h-10 -mr-1.5 rounded-full text-muted hover:bg-surface hover:text-ink flex items-center justify-center transition-colors"
                 >
-                  <X size={20} strokeWidth={2.5} />
+                  <X size={18} strokeWidth={2.4} />
                 </button>
               </div>
 
-              {/* Search input */}
-              <div>
-                <label className="text-faint uppercase text-[11px] font-semibold tracking-wide block mb-1.5">
-                  Keywords
-                </label>
-                <div className="relative">
-                  <Search size={18} className="absolute left-3.5 top-3 text-faint" />
-                  <input
-                    ref={searchInputRef}
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search by title or description..."
-                    className="w-full bg-surface border border-line rounded-xl pl-10 pr-4 py-2.5 text-sm text-ink placeholder:text-faint focus:outline-none focus:border-accent"
-                  />
-                  {searchQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setSearchQuery('')}
-                      className="absolute right-3 top-2.5 text-muted hover:text-ink"
-                    >
-                      <X size={16} />
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Sorting options */}
-              <div>
-                <label className="text-faint uppercase text-[11px] font-semibold tracking-wide block mb-2">
-                  Sort By
-                </label>
-                <div className="grid grid-cols-4 gap-1.5 sm:gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setSortBy('popular')}
-                    className={`py-2 px-2 rounded-xl text-xs font-bold transition-colors text-center ${
-                      sortBy === 'popular'
-                        ? 'border border-accent bg-accent/10 text-accent-soft'
-                        : 'bg-surface text-muted hover:text-ink border border-line'
-                    }`}
-                  >
-                    Popular
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSortBy('newest')}
-                    className={`py-2 px-2 rounded-xl text-xs font-bold transition-colors text-center ${
-                      sortBy === 'newest'
-                        ? 'border border-accent bg-accent/10 text-accent-soft'
-                        : 'bg-surface text-muted hover:text-ink border border-line'
-                    }`}
-                  >
-                    Newest
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSortBy('for_you')}
-                    className={`py-2 px-2 rounded-xl text-xs font-bold transition-colors text-center ${
-                      sortBy === 'for_you'
-                        ? 'border border-accent bg-accent/10 text-accent-soft'
-                        : 'bg-surface text-muted hover:text-ink border border-line'
-                    }`}
-                  >
-                    For You
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSortBy('ending_soon')}
-                    className={`py-2 px-2 rounded-xl text-xs font-bold transition-colors text-center ${
-                      sortBy === 'ending_soon'
-                        ? 'border border-accent bg-accent/10 text-accent-soft'
-                        : 'bg-surface text-muted hover:text-ink border border-line'
-                    }`}
-                  >
-                    Ending
-                  </button>
-                </div>
-              </div>
-
-              {/* Subscriptions toggle */}
-              <div
-                onClick={() => setOnlySubscribed((prev) => !prev)}
-                className="flex items-center justify-between p-3 rounded-xl bg-surface border border-line cursor-pointer hover:border-line-strong transition-colors"
-              >
-                <div className="flex items-center gap-2">
-                  <span className="text-accent text-sm">⭐</span>
-                  <div>
-                    <div className="text-xs font-bold text-ink">My Subscriptions</div>
-                    <div className="text-[11px] text-muted">Only followed contests</div>
+              {/* Scrollable Filter Controls */}
+              <div className="flex-1 overflow-y-auto px-5 py-5 space-y-5 thin-scroll">
+                {/* Search input */}
+                <div>
+                  <label className="text-xs font-medium text-faint block mb-2">
+                    Keywords
+                  </label>
+                  <div className="relative">
+                    <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-faint" />
+                    <input
+                      ref={searchInputRef}
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Search by title or description..."
+                      className="w-full bg-surface border border-line rounded-xl pl-10 pr-9 py-2.5 text-sm text-ink placeholder:text-faint focus:outline-none focus:border-accent"
+                    />
+                    {searchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery('')}
+                        aria-label="Clear search"
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-muted hover:text-ink"
+                      >
+                        <X size={15} />
+                      </button>
+                    )}
                   </div>
                 </div>
-                <div
-                  className={`w-10 h-6 rounded-full p-0.5 transition-colors ${
-                    onlySubscribed ? 'bg-accent' : 'bg-surface-2 border border-line'
-                  }`}
-                >
-                  <div
-                    className={`w-5 h-5 rounded-full bg-ink transition-transform ${
-                      onlySubscribed ? 'translate-x-4' : 'translate-x-0'
-                    }`}
-                  />
-                </div>
-              </div>
 
-              {/* Categories / Tags chips */}
-              <div>
-                <label className="text-faint uppercase text-[11px] font-semibold tracking-wide block mb-2">
-                  Categories
-                </label>
-                <div className="flex flex-wrap gap-1.5">
-                  {ALL_TAGS.map((tag) => {
-                    const isSelected = selectedTags.includes(tag);
-                    return (
+                {/* Sorting options */}
+                <div>
+                  <label className="text-xs font-medium text-faint block mb-2">
+                    Sort By
+                  </label>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 gap-2">
+                    {[
+                      { id: 'popular', label: 'Popular' },
+                      { id: 'newest', label: 'Newest' },
+                      { id: 'for_you', label: 'For You' },
+                      { id: 'ending_soon', label: 'Ending Soon' },
+                    ].map((opt) => (
                       <button
-                        key={tag}
+                        key={opt.id}
                         type="button"
-                        onClick={() =>
-                          setSelectedTags((prev) =>
-                            isSelected ? prev.filter((t) => t !== tag) : [...prev, tag]
-                          )
-                        }
-                        className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors ${
-                          isSelected
-                            ? 'border border-accent bg-accent/10 text-accent-soft'
+                        onClick={() => setSortBy(opt.id as typeof sortBy)}
+                        className={`py-2.5 px-3 rounded-xl text-xs font-semibold transition-colors text-center whitespace-nowrap ${
+                          sortBy === opt.id
+                            ? 'border border-accent bg-accent/15 text-accent-soft'
                             : 'bg-surface text-muted hover:text-ink border border-line'
                         }`}
                       >
-                        #{tag}
+                        {opt.label}
                       </button>
-                    );
-                  })}
+                    ))}
+                  </div>
                 </div>
-              </div>
 
-              {/* Contest types chips */}
-              <div>
-                <label className="text-faint uppercase text-[11px] font-semibold tracking-wide block mb-2">
-                  Contest Formats
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  {CONTEST_TYPES.map((t) => {
-                    const isSelected = selectedTypes.includes(t.id);
-                    return (
-                      <button
-                        key={t.id}
-                        type="button"
-                        onClick={() =>
-                          setSelectedTypes((prev) =>
+                {/* Subscriptions toggle */}
+                <button
+                  type="button"
+                  onClick={() => setOnlySubscribed((prev) => !prev)}
+                  role="switch"
+                  aria-checked={onlySubscribed}
+                  className="w-full flex items-center justify-between p-3.5 rounded-xl bg-surface border border-line text-left hover:border-line-strong transition-colors"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <Star size={16} className={onlySubscribed ? 'text-accent fill-accent' : 'text-muted'} />
+                    <div>
+                      <div className="text-sm font-semibold text-ink">My Subscriptions</div>
+                      <div className="text-xs text-muted">Only followed contests</div>
+                    </div>
+                  </div>
+                  <div
+                    className={`w-10 h-6 rounded-full p-0.5 transition-colors shrink-0 ${
+                      onlySubscribed ? 'bg-accent' : 'bg-surface-2 border border-line'
+                    }`}
+                  >
+                    <div
+                      className={`w-5 h-5 rounded-full bg-ink transition-transform ${
+                        onlySubscribed ? 'translate-x-4' : 'translate-x-0'
+                      }`}
+                    />
+                  </div>
+                </button>
+
+                {/* Categories */}
+                <div>
+                  <label className="text-xs font-medium text-faint block mb-2">
+                    Categories
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    {ALL_TAGS.map((tag) => {
+                      const isSelected = selectedTags.includes(tag);
+                      return (
+                        <button
+                          key={tag}
+                          type="button"
+                          onClick={() =>
+                            setSelectedTags((prev) =>
+                              isSelected ? prev.filter((t) => t !== tag) : [...prev, tag]
+                            )
+                          }
+                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                             isSelected
-                              ? prev.length > 1
-                                ? prev.filter((id) => id !== t.id)
-                                : prev
-                              : [...prev, t.id]
-                          )
-                        }
-                        className={`py-2 px-3 rounded-xl text-xs font-bold text-left flex items-center justify-between transition-colors ${
-                          isSelected
-                            ? 'border border-accent bg-accent/10 text-accent-soft'
-                            : 'bg-surface text-muted border border-line hover:text-ink'
-                        }`}
-                      >
-                        <span>{t.label}</span>
-                        {isSelected && <Check size={14} strokeWidth={3} className="text-accent" />}
-                      </button>
-                    );
-                  })}
+                              ? 'border border-accent bg-accent/15 text-accent-soft'
+                              : 'bg-surface text-muted hover:text-ink border border-line'
+                          }`}
+                        >
+                          {tag}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
 
-              {/* Status chips */}
-              <div>
-                <label className="text-faint uppercase text-[11px] font-semibold tracking-wide block mb-2">
-                  Status
-                </label>
-                <div className="flex gap-2">
-                  {CONTEST_STATUSES.map((s) => {
-                    const isSelected = selectedStatuses.includes(s.id);
-                    return (
-                      <button
-                        key={s.id}
-                        type="button"
-                        onClick={() =>
-                          setSelectedStatuses((prev) =>
+                {/* Contest formats */}
+                <div>
+                  <label className="text-xs font-medium text-faint block mb-2">
+                    Formats
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {CONTEST_TYPES.map((t) => {
+                      const isSelected = selectedTypes.includes(t.id);
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() =>
+                            setSelectedTypes((prev) =>
+                              isSelected
+                                ? prev.length > 1
+                                  ? prev.filter((id) => id !== t.id)
+                                  : prev
+                                : [...prev, t.id]
+                            )
+                          }
+                          className={`py-2.5 px-3 rounded-xl text-xs font-semibold text-left flex items-center justify-between transition-colors ${
                             isSelected
-                              ? prev.length > 1
-                                ? prev.filter((id) => id !== s.id)
-                                : prev
-                              : [...prev, s.id]
-                          )
-                        }
-                        className={`flex-1 py-2 px-2 rounded-xl text-xs font-bold transition-colors ${
-                          isSelected
-                            ? 'border border-accent bg-accent/10 text-accent-soft'
-                            : 'bg-surface text-muted border border-line hover:text-ink'
-                        }`}
-                      >
-                        {s.label}
-                      </button>
-                    );
-                  })}
+                              ? 'border border-accent bg-accent/15 text-accent-soft'
+                              : 'bg-surface text-muted border border-line hover:text-ink'
+                          }`}
+                        >
+                          <span className="truncate">{t.label}</span>
+                          {isSelected && <Check size={14} strokeWidth={2.5} className="text-accent shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Status */}
+                <div>
+                  <label className="text-xs font-medium text-faint block mb-2">
+                    Status
+                  </label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {CONTEST_STATUSES.map((s) => {
+                      const isSelected = selectedStatuses.includes(s.id);
+                      return (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() =>
+                            setSelectedStatuses((prev) =>
+                              isSelected
+                                ? prev.length > 1
+                                  ? prev.filter((id) => id !== s.id)
+                                  : prev
+                                : [...prev, s.id]
+                            )
+                          }
+                          className={`py-2.5 px-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
+                            isSelected
+                              ? 'border border-accent bg-accent/15 text-accent-soft'
+                              : 'bg-surface text-muted border border-line hover:text-ink'
+                          }`}
+                        >
+                          {s.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
 
-              {/* Action Buttons */}
-              <div className="flex gap-2.5 pt-2">
+              {/* Pinned Action Footer */}
+              <div className="shrink-0 flex gap-2.5 px-5 py-4 border-t border-line bg-surface-2 pb-[max(1rem,env(safe-area-inset-bottom))]">
                 <button
                   type="button"
                   onClick={handleResetFilters}
-                  className="flex-1 py-3 px-4 rounded-xl bg-surface-2 hover:bg-surface border border-line text-muted hover:text-ink font-bold text-sm transition-colors"
+                  className="flex-1 h-11 px-4 rounded-xl bg-surface hover:bg-bg border border-line text-muted hover:text-ink font-semibold text-sm transition-colors"
                 >
                   Reset
                 </button>
                 <button
                   type="button"
                   onClick={handleApplyFilters}
-                  className="flex-1 py-3 px-4 rounded-xl bg-accent-solid hover:bg-accent-hover text-white font-bold text-sm shadow-md transition-colors"
+                  className="flex-1 h-11 px-4 rounded-xl bg-accent-solid hover:bg-accent-hover text-white font-semibold text-sm shadow-md transition-colors"
                 >
                   Apply
                 </button>

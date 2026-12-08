@@ -54,8 +54,8 @@ export function AppHeader({
   }, []);
 
   return (
-    <header className="sticky top-0 z-40 w-full select-none border-b border-line bg-bg/90 pt-[env(safe-area-inset-top)] backdrop-blur-md">
-      <div className="mx-auto grid h-14 w-full max-w-[1440px] grid-cols-[44px_1fr_44px] items-center gap-2 px-3 sm:grid-cols-[1fr_auto_1fr] sm:px-6 lg:h-16 lg:px-8">
+    <header className="sticky top-0 z-40 w-full select-none border-b border-line bg-bg/92 pt-[env(safe-area-inset-top)] backdrop-blur-md">
+      <div className="mx-auto grid h-14 w-full max-w-[1600px] grid-cols-[44px_1fr_44px] items-center gap-2 page-edge-pad sm:grid-cols-[1fr_auto_1fr] lg:h-16">
         <div className="flex items-center justify-start">
           <FilterButton
             className="grid sm:hidden"
@@ -67,15 +67,15 @@ export function AppHeader({
 
         <nav
           aria-label="Main sections"
-          className="relative mx-auto grid h-full w-full max-w-[280px] grid-cols-3 text-center sm:h-10 sm:w-[264px] sm:max-w-none sm:rounded-full sm:border sm:border-line sm:bg-surface sm:p-1 lg:w-[312px]"
+          className="relative mx-auto grid h-full w-full max-w-[280px] grid-cols-3 text-center sm:h-10 sm:w-[276px] sm:max-w-none sm:rounded-full sm:border sm:border-line sm:bg-surface sm:p-1 lg:w-[324px]"
         >
-          {/* Mobile active dot indicator */}
+          {/* Mobile active bottom bar indicator */}
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute bottom-1.5 left-0 flex w-1/3 justify-center transition-transform duration-200 ease-out motion-reduce:transition-none sm:hidden"
+            className="pointer-events-none absolute bottom-0 left-0 flex w-1/3 justify-center transition-transform duration-200 ease-out motion-reduce:transition-none sm:hidden"
             style={{ transform: `translateX(${index * 100}%)` }}
           >
-            <span className="h-1.5 w-1.5 rounded-full bg-accent" />
+            <span className="h-[2.5px] w-7 rounded-full bg-accent" />
           </span>
 
           {/* Tablet/Desktop sliding pill indicator */}
@@ -91,7 +91,7 @@ export function AppHeader({
               type="button"
               onClick={() => onTabChange(t.id)}
               aria-current={t.id === mainTab ? 'page' : undefined}
-              className={`relative z-10 text-tab font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 motion-reduce:transition-none sm:rounded-full ${
+              className={`relative z-10 whitespace-nowrap text-tab font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 motion-reduce:transition-none sm:rounded-full ${
                 t.id === mainTab
                   ? 'text-ink sm:text-accent-soft'
                   : 'text-faint hover:text-ink'
@@ -122,7 +122,7 @@ export function AppHeader({
               onChange={(e) => setQ(e.target.value)}
               aria-label="Search contests"
               placeholder="Search contests"
-              className="h-10 w-[200px] rounded-full border border-line bg-surface pl-10 pr-9 text-body text-ink outline-none transition-[width,border-color] duration-200 placeholder:text-faint focus:border-accent/60 motion-reduce:transition-none xl:w-[240px] xl:focus:w-[320px]"
+              className="h-10 w-[200px] rounded-full border border-line bg-surface pl-10 pr-9 text-body text-ink outline-none transition-[width,border-color] duration-200 placeholder:text-faint focus:border-accent/60 motion-reduce:transition-none xl:w-[240px] xl:focus:w-[300px]"
             />
             <kbd className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 rounded-md border border-line px-1.5 text-caption text-faint">
               /

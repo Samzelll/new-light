@@ -5,7 +5,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { resolveImageUrl, shouldBeUnoptimized } from '@/services/storageService';
 import { motion, AnimatePresence, PanInfo } from 'motion/react';
-import { ChevronRight, ChevronUp, ChevronDown, Check, Sparkles } from 'lucide-react';
+import { ChevronRight, ChevronUp, ChevronDown, Sparkles } from 'lucide-react';
 import { DescriptionSheet } from '../feed/DescriptionSheet';
 import { BattleParticipantModal, BattleParticipantModalProps } from '@/components/battle/BattleParticipantModal';
 import { PinchZoomImage } from '../common/PinchZoomImage';
@@ -215,20 +215,20 @@ export function TikTokBattleView({
   if (battles.length === 0) {
     return (
       <div className="flex-1 px-4 py-16 flex flex-col items-center justify-center text-center">
-        <div className="w-16 h-16 rounded-full bg-neutral-900 border border-neutral-800 flex items-center justify-center text-2xl mb-4">
+        <div className="w-16 h-16 rounded-full bg-surface border border-line flex items-center justify-center text-2xl mb-4">
           ⚔️
         </div>
-        <h3 className="text-base font-bold text-white mb-1.5">
+        <h3 className="text-base font-bold text-ink font-display mb-1.5">
           No active battles match your current filters
         </h3>
-        <p className="text-xs text-neutral-400 mb-6 max-w-xs">
+        <p className="text-xs text-muted mb-6 max-w-xs">
           Try resetting tags or changing your search query.
         </p>
         {onResetFilters && (
           <button
             type="button"
             onClick={onResetFilters}
-            className="px-5 py-2.5 rounded-full bg-[#ff6a2b] hover:bg-[#ff7a3d] text-white font-bold text-xs shadow-lg shadow-[#ff6a2b]/20 transition-all active:scale-95"
+            className="px-5 py-2.5 rounded-full bg-accent-solid hover:bg-accent-hover text-white font-bold text-xs shadow-lg shadow-black/25 transition-all active:scale-95"
           >
             Reset Filters
           </button>
@@ -250,40 +250,18 @@ export function TikTokBattleView({
       ref={containerRef}
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
-      className="flex-1 flex flex-col relative select-none px-1 pt-0 pb-1 md:pb-16 lg:pb-0 overflow-hidden h-full w-full min-h-0"
+      className="flex-1 flex flex-col relative select-none stage-pad overflow-hidden h-full w-full min-h-0"
     >
-      {/* ── Top Bar: Contest Title ── */}
-      <header className="flex items-center justify-between px-3 py-1.5 shrink-0 z-30 transition-all duration-300 w-full">
-        <div className="w-8 shrink-0" />
-
-        <Link
-          href={`/contest/${targetContestId}`}
-          className="group inline-flex items-center justify-center gap-1.5 max-w-[80%] text-center cursor-pointer transition-all active:scale-95"
-          title="Open contest details & rules"
-        >
-          <span className="font-display text-sm sm:text-base font-bold text-ink group-hover:text-accent transition-colors truncate drop-shadow-md">
-            {currentBattle.title}
-          </span>
-          <ChevronRight
-            size={16}
-            className="text-faint group-hover:text-accent group-hover:translate-x-0.5 transition-all shrink-0 opacity-70 group-hover:opacity-100"
-          />
-        </Link>
-
-        {/* Balanced spacer */}
-        <div className="w-8 shrink-0" />
-      </header>
-
       {/* Mobile Pinch Tip */}
       {showPinchNotice && (
-        <div className="absolute top-12 left-1/2 -translate-x-1/2 z-40 px-3.5 py-1.5 rounded-full bg-scrim border border-accent/40 text-ink text-[11px] font-bold flex items-center gap-2 shadow-2xl pointer-events-none animate-slide-down">
+        <div className="absolute top-6 left-1/2 -translate-x-1/2 z-40 px-3.5 py-1.5 rounded-full bg-scrim border border-accent/40 text-ink text-[11px] font-bold flex items-center gap-2 shadow-2xl pointer-events-none animate-slide-down">
           <Sparkles size={13} className="text-accent shrink-0" />
           <span>Pinch to zoom</span>
         </div>
       )}
 
-      {/* ── Vertical 50/50 Split 1v1 Arena ── */}
-      <div className="flex-1 flex flex-col relative overflow-hidden min-h-0 w-full h-full pb-0.5">
+      {/* ── Responsive 50/50 1v1 Arena: Top/Bottom on mobile portrait -> Left/Right on desktop & landscape tablet ── */}
+      <div className="flex-1 flex flex-col relative overflow-hidden min-h-0 w-full h-full">
         <AnimatePresence initial={false} custom={direction} mode="wait">
           <motion.div
             key={currentBattle.id}
@@ -317,19 +295,19 @@ export function TikTokBattleView({
             dragConstraints={{ top: 0, bottom: 0 }}
             dragElastic={0.2}
             onDragEnd={handleDragEnd}
-            className="flex-1 flex flex-col h-full min-h-0 relative bg-transparent border-none shadow-none cursor-grab active:cursor-grabbing gap-1.5"
+            className="flex-1 battle-stage-grid h-full min-h-0 relative bg-transparent border-none shadow-none cursor-grab active:cursor-grabbing"
           >
             {/* ══════════════════════════════════════════════════════════ */}
-            {/* 1. TOP CARD (Side A)                                       */}
+            {/* 1. FIRST CARD (Side A — Top on mobile / Left on desktop)  */}
             {/* ══════════════════════════════════════════════════════════ */}
             <div
               onClick={() => handleVoteWithHaptic(currentBattle.id, 'red')}
-              className={`group relative flex-1 h-1/2 min-h-0 w-full overflow-hidden cursor-pointer transition-all duration-300 origin-center rounded-xl border border-side-a/70 bg-surface ${
+              className={`group relative min-h-0 min-w-0 h-full w-full overflow-hidden cursor-pointer transition-all duration-300 origin-center rounded-2xl md:rounded-[24px] border bg-surface ${
                 userVote === 'red'
-                  ? 'scale-[0.99] ring-2 ring-side-a shadow-[0_0_35px_rgba(196,165,116,0.3)] z-10'
+                  ? 'scale-[0.97] border-side-a ring-2 ring-side-a/85 shadow-[0_0_32px_rgba(196,165,116,0.3)] z-10'
                   : userVote === 'green'
-                  ? 'opacity-60'
-                  : 'hover:brightness-105 active:scale-[0.99]'
+                  ? 'border-line opacity-65'
+                  : 'border-line hover:border-side-a/45 hover:brightness-[1.03] active:scale-[0.985]'
               }`}
             >
               {/* Photo with pinch-to-zoom on mobile */}
@@ -337,9 +315,9 @@ export function TikTokBattleView({
                 src={currentBattle.red.photo}
                 alt={currentBattle.red.name}
                 fill
-                sizes="(max-width: 640px) 100vw, 480px"
-                className={`object-cover object-center transition-transform duration-500 ${
-                  userVote === 'red' ? '' : 'group-hover:scale-105'
+                sizes="(max-width: 767px) 100vw, 50vw"
+                className={`object-cover object-center transition-transform duration-700 ${
+                  userVote === 'red' ? 'scale-[1.02]' : 'group-hover:scale-[1.035]'
                 }`}
                 priority
                 referrerPolicy="no-referrer"
@@ -348,30 +326,14 @@ export function TikTokBattleView({
 
               {/* Scrim Gradient */}
               <div
-                className={`absolute inset-0 bg-gradient-to-b from-black/50 via-transparent to-black/80 pointer-events-none transition-opacity duration-300 ${
+                className={`absolute inset-x-0 bottom-0 h-[44%] bg-gradient-to-t from-[#131110]/95 via-[#131110]/50 to-transparent pointer-events-none transition-opacity duration-300 ${
                   cleanMode ? 'opacity-0' : 'opacity-100'
                 }`}
               />
 
-              {/* Top Bar inside Card: Selection Badge + 40px Circle Expand Icon */}
+              {/* Author & Title: unboxed editorial typography */}
               <div
-                className={`absolute top-2.5 left-2.5 right-2.5 z-10 flex items-center justify-between transition-opacity duration-300 ${
-                  cleanMode ? 'opacity-0 pointer-events-none' : 'opacity-100'
-                }`}
-              >
-                <div>
-                  {userVote === 'red' && (
-                    <span className="px-2.5 py-1 rounded-full bg-accent text-accent-fg font-black text-[11px] flex items-center gap-1 shadow-lg animate-fade-in border border-accent/40">
-                      <Check size={12} strokeWidth={3} />
-                      <span>Selected</span>
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              {/* Author chip: clickable pill on scrim */}
-              <div
-                className={`absolute bottom-2.5 left-3 z-10 transition-opacity duration-300 ${
+                className={`absolute bottom-3 left-3.5 right-3.5 z-10 transition-opacity duration-300 ${
                   cleanMode ? 'opacity-0 pointer-events-none' : 'opacity-100'
                 }`}
               >
@@ -404,11 +366,11 @@ export function TikTokBattleView({
                       onVote: () => onVote(currentBattle.id, 'red'),
                     });
                   }}
-                  className="group/author bg-scrim hover:bg-surface-2/90 active:scale-95 px-3 py-1.5 rounded-full backdrop-blur-xs border border-line/60 hover:border-line flex items-center gap-2.5 shadow-lg cursor-pointer pointer-events-auto transition-all text-left"
+                  className="group/author flex items-center gap-2.5 min-w-0 max-w-full cursor-pointer pointer-events-auto transition-all text-left"
                   aria-label={`Inspect ${currentBattle.red.name || currentBattle.red.author || 'competitor'} photo`}
                 >
                   {currentBattle.red.authorAvatar ? (
-                    <div className="relative w-9 h-9 rounded-full ring-2 ring-side-a overflow-hidden shrink-0 bg-surface-2">
+                    <div className="relative w-8 h-8 rounded-full border border-side-a/50 overflow-hidden shrink-0 bg-surface-2">
                       {(() => {
                         const avatar = resolveImageUrl(currentBattle.red.authorAvatar, 'avatars');
                         return (
@@ -424,15 +386,15 @@ export function TikTokBattleView({
                       })()}
                     </div>
                   ) : null}
-                  <div className="min-w-0 pr-1">
-                    {currentBattle.red.author && (
-                      <span className="text-[14px] font-semibold text-ink group-hover/author:text-accent transition-colors truncate block leading-tight">
-                        {currentBattle.red.author}
+                  <div className="min-w-0">
+                    {currentBattle.red.name && (
+                      <span className="font-display text-base font-semibold text-ink [text-shadow:0_2px_12px_rgba(0,0,0,0.9)] group-hover/author:text-side-a transition-colors truncate block leading-snug">
+                        {currentBattle.red.name}
                       </span>
                     )}
-                    {currentBattle.red.name && (
-                      <span className="font-display text-[16px] text-ink group-hover/author:text-accent transition-colors truncate block leading-tight">
-                        {currentBattle.red.name}
+                    {currentBattle.red.author && (
+                      <span className="text-xs font-medium text-ink/75 [text-shadow:0_1px_8px_rgba(0,0,0,0.85)] truncate block leading-tight">
+                        {currentBattle.red.author}
                       </span>
                     )}
                   </div>
@@ -441,53 +403,30 @@ export function TikTokBattleView({
             </div>
 
             {/* ══════════════════════════════════════════════════════════ */}
-            {/* CENTER: 56px VS BADGE OR 22px RESULT BAR                   */}
+            {/* CENTER: SUBTLE SEMI-TRANSPARENT VS BADGE                   */}
             {/* ══════════════════════════════════════════════════════════ */}
             <div
               aria-hidden="true"
-              className={`absolute top-1/2 left-0 right-0 -translate-y-1/2 z-20 px-4 sm:px-8 pointer-events-none transition-all duration-300 ${
+              className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 pointer-events-none transition-all duration-300 ${
                 cleanMode ? 'opacity-0 scale-95' : 'opacity-100 scale-100'
               }`}
             >
-              {!userVote ? (
-                /* Unvoted: 56px VS circle */
-                <div className="flex items-center justify-center">
-                  <div className="w-14 h-14 rounded-full bg-accent text-on-accent border-4 border-bg font-black text-sm flex items-center justify-center shadow-lg">
-                    VS
-                  </div>
-                </div>
-              ) : (
-                /* Voted: 22px high Result Bar (track surface-2, side A segment, side B segment) */
-                <div className="w-full max-w-sm mx-auto flex flex-col items-center gap-1.5 animate-fade-in">
-                  <div className="w-full h-[22px] rounded-full overflow-hidden bg-surface-2 flex items-center border border-line shadow-lg">
-                    <div
-                      className="bg-side-a h-full flex items-center px-2 text-on-accent font-display text-xs font-bold transition-all duration-500 overflow-hidden"
-                      style={{ width: `${currentBattle.red.percent}%` }}
-                    >
-                      <span className="truncate">{currentBattle.red.percent}%</span>
-                    </div>
-                    <div
-                      className="bg-side-b h-full flex items-center justify-end px-2 text-on-side-b font-display text-xs font-bold transition-all duration-500 overflow-hidden"
-                      style={{ width: `${currentBattle.green.percent}%` }}
-                    >
-                      <span className="truncate">{currentBattle.green.percent}%</span>
-                    </div>
-                  </div>
-                </div>
-              )}
+              <div className="w-9 h-9 md:w-10 md:h-10 rounded-full bg-[#131110]/55 backdrop-blur-md text-ink/75 border border-accent/30 font-semibold text-[11px] md:text-xs font-display tracking-wider flex items-center justify-center">
+                VS
+              </div>
             </div>
 
             {/* ══════════════════════════════════════════════════════════ */}
-            {/* 2. BOTTOM CARD (Side B)                                    */}
+            {/* 2. SECOND CARD (Side B — Bottom on mobile / Right on desktop) */}
             {/* ══════════════════════════════════════════════════════════ */}
             <div
               onClick={() => handleVoteWithHaptic(currentBattle.id, 'green')}
-              className={`group relative flex-1 h-1/2 min-h-0 w-full overflow-hidden cursor-pointer transition-all duration-300 origin-center rounded-xl border border-side-b/70 bg-surface ${
+              className={`group relative min-h-0 min-w-0 h-full w-full overflow-hidden cursor-pointer transition-all duration-300 origin-center rounded-2xl md:rounded-[24px] border bg-surface ${
                 userVote === 'green'
-                  ? 'scale-[0.99] ring-2 ring-side-b shadow-[0_0_35px_rgba(138,160,196,0.3)] z-10'
+                  ? 'scale-[0.97] border-side-b ring-2 ring-side-b/85 shadow-[0_0_32px_rgba(138,160,196,0.3)] z-10'
                   : userVote === 'red'
-                  ? 'opacity-60'
-                  : 'hover:brightness-105 active:scale-[0.99]'
+                  ? 'border-line opacity-65'
+                  : 'border-line hover:border-side-b/45 hover:brightness-[1.03] active:scale-[0.985]'
               }`}
             >
               {/* Photo with pinch-to-zoom on mobile */}
@@ -495,9 +434,9 @@ export function TikTokBattleView({
                 src={currentBattle.green.photo}
                 alt={currentBattle.green.name}
                 fill
-                sizes="(max-width: 640px) 100vw, 480px"
-                className={`object-cover object-center transition-transform duration-500 ${
-                  userVote === 'green' ? '' : 'group-hover:scale-105'
+                sizes="(max-width: 767px) 100vw, 50vw"
+                className={`object-cover object-center transition-transform duration-700 ${
+                  userVote === 'green' ? 'scale-[1.02]' : 'group-hover:scale-[1.035]'
                 }`}
                 priority
                 referrerPolicy="no-referrer"
@@ -506,30 +445,14 @@ export function TikTokBattleView({
 
               {/* Scrim Gradient */}
               <div
-                className={`absolute inset-0 bg-gradient-to-b from-black/50 via-transparent to-black/80 pointer-events-none transition-opacity duration-300 ${
+                className={`absolute inset-x-0 bottom-0 h-[44%] bg-gradient-to-t from-[#131110]/95 via-[#131110]/50 to-transparent pointer-events-none transition-opacity duration-300 ${
                   cleanMode ? 'opacity-0' : 'opacity-100'
                 }`}
               />
 
-              {/* Top Bar inside Bottom Card: Selection Badge + 40px Circle Expand Icon */}
+              {/* Author & Title: unboxed editorial typography */}
               <div
-                className={`absolute top-2.5 left-2.5 right-2.5 z-10 flex items-center justify-between transition-opacity duration-300 ${
-                  cleanMode ? 'opacity-0 pointer-events-none' : 'opacity-100'
-                }`}
-              >
-                <div>
-                  {userVote === 'green' && (
-                    <span className="px-2.5 py-1 rounded-full bg-accent text-accent-fg font-black text-[11px] flex items-center gap-1 shadow-lg animate-fade-in border border-accent/40">
-                      <Check size={12} strokeWidth={3} />
-                      <span>Selected</span>
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              {/* Author chip: clickable pill on scrim */}
-              <div
-                className={`absolute bottom-2.5 left-3 z-10 transition-opacity duration-300 ${
+                className={`absolute bottom-3 left-3.5 right-3.5 z-10 transition-opacity duration-300 ${
                   cleanMode ? 'opacity-0 pointer-events-none' : 'opacity-100'
                 }`}
               >
@@ -562,11 +485,11 @@ export function TikTokBattleView({
                       onVote: () => onVote(currentBattle.id, 'green'),
                     });
                   }}
-                  className="group/author bg-scrim hover:bg-surface-2/90 active:scale-95 px-3 py-1.5 rounded-full backdrop-blur-xs border border-line/60 hover:border-line flex items-center gap-2.5 shadow-lg cursor-pointer pointer-events-auto transition-all text-left"
+                  className="group/author flex items-center gap-2.5 min-w-0 max-w-full cursor-pointer pointer-events-auto transition-all text-left"
                   aria-label={`Inspect ${currentBattle.green.name || currentBattle.green.author || 'competitor'} photo`}
                 >
                   {currentBattle.green.authorAvatar ? (
-                    <div className="relative w-9 h-9 rounded-full ring-2 ring-side-b overflow-hidden shrink-0 bg-surface-2">
+                    <div className="relative w-8 h-8 rounded-full border border-side-b/50 overflow-hidden shrink-0 bg-surface-2">
                       {(() => {
                         const avatar = resolveImageUrl(currentBattle.green.authorAvatar, 'avatars');
                         return (
@@ -582,15 +505,15 @@ export function TikTokBattleView({
                       })()}
                     </div>
                   ) : null}
-                  <div className="min-w-0 pr-1">
-                    {currentBattle.green.author && (
-                      <span className="text-[14px] font-semibold text-ink group-hover/author:text-accent transition-colors truncate block leading-tight">
-                        {currentBattle.green.author}
+                  <div className="min-w-0">
+                    {currentBattle.green.name && (
+                      <span className="font-display text-base font-semibold text-ink [text-shadow:0_2px_12px_rgba(0,0,0,0.9)] group-hover/author:text-side-b transition-colors truncate block leading-snug">
+                        {currentBattle.green.name}
                       </span>
                     )}
-                    {currentBattle.green.name && (
-                      <span className="font-display text-[16px] text-ink group-hover/author:text-accent transition-colors truncate block leading-tight">
-                        {currentBattle.green.name}
+                    {currentBattle.green.author && (
+                      <span className="text-xs font-medium text-ink/75 [text-shadow:0_1px_8px_rgba(0,0,0,0.85)] truncate block leading-tight">
+                        {currentBattle.green.author}
                       </span>
                     )}
                   </div>
@@ -601,33 +524,64 @@ export function TikTokBattleView({
         </AnimatePresence>
       </div>
 
-      {/* ── Desktop-Only Status Bar ── */}
-      <footer className="mt-1 pt-1 hidden lg:flex items-center justify-between text-muted text-xs shrink-0 z-20 px-2 border-t border-line">
-        <div className="flex items-center gap-3 text-[11px] text-faint">
-          <span><kbd className="px-1.5 py-0.5 rounded bg-surface-2 text-ink font-mono text-[10px] border border-line">1</kbd> Vote for top</span>
-          <span><kbd className="px-1.5 py-0.5 rounded bg-surface-2 text-ink font-mono text-[10px] border border-line">2</kbd> Vote for bottom</span>
-          <span><kbd className="px-1.5 py-0.5 rounded bg-surface-2 text-ink font-mono text-[10px] border border-line">↑/↓</kbd> Navigate</span>
-        </div>
-
-        <div className="flex items-center gap-1.5">
+      {/* ── Editorial Footer Strip with Split Up/Down Buttons, Centered Split Bar & Bottom-Right Contest Title ── */}
+      <footer className="stage-contest-footer battle-stage-footer">
+        <div className="stage-desktop-only items-center gap-2 justify-self-start">
           <button
             type="button"
             onClick={goToPrev}
             disabled={currentIndex === 0}
             aria-label="Previous battle"
-            className="w-7 h-7 rounded-full bg-surface-2 border border-line hover:bg-surface disabled:opacity-30 disabled:pointer-events-none flex items-center justify-center text-muted transition-colors active:scale-95"
+            className="w-9 h-9 rounded-full bg-surface/90 hover:bg-surface-2 border border-line hover:border-line-strong text-muted hover:text-ink disabled:opacity-30 disabled:pointer-events-none flex items-center justify-center transition-colors active:scale-95"
           >
-            <ChevronUp size={16} />
+            <ChevronUp size={17} strokeWidth={2.4} />
           </button>
           <button
             type="button"
             onClick={goToNext}
             aria-label="Next battle"
-            className="w-7 h-7 rounded-full bg-surface-2 border border-line hover:bg-surface flex items-center justify-center text-muted transition-colors active:scale-95"
+            className="w-9 h-9 rounded-full bg-surface/90 hover:bg-surface-2 border border-line hover:border-line-strong text-muted hover:text-ink flex items-center justify-center transition-colors active:scale-95"
           >
-            <ChevronDown size={16} />
+            <ChevronDown size={17} strokeWidth={2.4} />
           </button>
         </div>
+
+        <div className="stage-desktop-only items-center justify-center min-w-0">
+          {userVote && (
+            <div className="flex items-center gap-3 w-[260px] md:w-[320px] lg:w-[400px] xl:w-[460px] animate-fade-in">
+              <span className="text-sm md:text-base font-bold font-display text-side-a tabular-nums whitespace-nowrap">
+                {currentBattle.red.percent}%
+              </span>
+              <div className="flex-1 h-2.5 md:h-3 rounded-full bg-surface-2 overflow-hidden flex border border-line/80 shadow-inner">
+                <div
+                  className="h-full bg-side-a transition-all duration-500"
+                  style={{ width: `${currentBattle.red.percent}%` }}
+                />
+                <div
+                  className="h-full bg-side-b transition-all duration-500"
+                  style={{ width: `${currentBattle.green.percent}%` }}
+                />
+              </div>
+              <span className="text-sm md:text-base font-bold font-display text-side-b tabular-nums whitespace-nowrap">
+                {currentBattle.green.percent}%
+              </span>
+            </div>
+          )}
+        </div>
+
+        <Link
+          href={`/contest/${targetContestId}`}
+          className="stage-contest-link group max-w-[88vw] md:max-w-[380px] justify-self-end"
+          title="Open contest details & rules"
+        >
+          <span className="font-display text-xs md:text-[13px] font-bold text-ink group-hover:text-accent transition-colors truncate">
+            {currentBattle.title}
+          </span>
+          <ChevronRight
+            size={14}
+            className="text-accent group-hover:translate-x-0.5 transition-all shrink-0"
+          />
+        </Link>
       </footer>
 
       {/* ── Contest Description Bottom Sheet ── */}

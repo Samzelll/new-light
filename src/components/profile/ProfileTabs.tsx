@@ -2,6 +2,7 @@
 
 import React from 'react';
 import Link from 'next/link';
+import { FileText, Vote, Bookmark, ArrowRight } from 'lucide-react';
 import { LazyImage } from '@/components/common/LazyImage';
 
 export interface ApplicationItem {
@@ -49,50 +50,37 @@ export function ProfileTabs({
   votes,
   subscriptions,
 }: ProfileTabsProps) {
-  // Helper for status pill rendering
-  const renderStatusPill = (status: string) => {
+  const renderStatusLabel = (status: string) => {
     switch (status.toLowerCase()) {
       case 'voting':
       case 'active':
         return (
-          <span className="shrink-0 px-3 py-1 rounded-full text-xs font-bold bg-accent-solid text-white shadow-xs">
+          <span className="shrink-0 text-xs font-semibold text-accent whitespace-nowrap">
             Voting
           </span>
         );
       case 'winner':
       case 'victory':
         return (
-          <span className="shrink-0 px-3 py-1 rounded-full text-xs font-black bg-accent text-on-accent shadow-xs">
+          <span className="shrink-0 text-xs font-bold text-accent-soft whitespace-nowrap">
             Winner
           </span>
         );
       case 'approved':
         return (
-          <span className="shrink-0 px-3 py-1 rounded-full text-xs font-bold bg-accent/15 text-accent-soft border border-accent/30">
+          <span className="shrink-0 text-xs font-semibold text-accent-soft whitespace-nowrap">
             Approved
-          </span>
-        );
-      case 'pending':
-        return (
-          <span className="shrink-0 px-3 py-1 rounded-full text-xs font-bold bg-surface-2 text-muted border border-line">
-            Pending
-          </span>
-        );
-      case 'completed':
-        return (
-          <span className="shrink-0 px-3 py-1 rounded-full text-xs font-bold bg-surface-2 text-muted border border-line">
-            Completed
           </span>
         );
       case 'registration':
         return (
-          <span className="shrink-0 px-3 py-1 rounded-full text-xs font-bold bg-accent/15 text-accent-soft border border-accent/30">
+          <span className="shrink-0 text-xs font-semibold text-side-b whitespace-nowrap">
             Registration
           </span>
         );
       default:
         return (
-          <span className="shrink-0 px-3 py-1 rounded-full text-xs font-bold bg-surface-2 text-muted border border-line">
+          <span className="shrink-0 text-xs font-medium text-muted capitalize whitespace-nowrap">
             {status}
           </span>
         );
@@ -100,212 +88,210 @@ export function ProfileTabs({
   };
 
   return (
-    <div className="w-full flex flex-col mt-2">
-      {/* ── Tabs Navigation Bar ── */}
-      {/* Three tabs: Entries, Votes (n), Following (n) */}
-      <div className="flex border-b border-line mb-3" role="tablist">
-        {/* Tab 1: Entries */}
+    <div className="w-full flex flex-col">
+      {/* Tabs Navigation Bar */}
+      <div className="flex border-b border-line mb-4" role="tablist">
         <button
           type="button"
           role="tab"
           aria-selected={activeTab === 'applications'}
           onClick={() => onTabChange('applications')}
-          className={`flex-1 text-center py-2.5 font-bold text-sm sm:text-base transition-colors border-b-2 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+          className={`flex-1 lg:flex-none lg:px-6 text-center py-3 font-semibold text-sm sm:text-base transition-colors border-b-2 cursor-pointer whitespace-nowrap ${
             activeTab === 'applications'
               ? 'border-accent text-ink'
-              : 'border-transparent text-faint hover:text-ink'
+              : 'border-transparent text-muted hover:text-ink'
           }`}
         >
-          Entries
+          Entries ({applications.length})
         </button>
 
-        {/* Tab 2: Votes (n) */}
         <button
           type="button"
           role="tab"
           aria-selected={activeTab === 'votes'}
           onClick={() => onTabChange('votes')}
-          className={`flex-1 text-center py-2.5 font-bold text-sm sm:text-base transition-colors border-b-2 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+          className={`flex-1 lg:flex-none lg:px-6 text-center py-3 font-semibold text-sm sm:text-base transition-colors border-b-2 cursor-pointer whitespace-nowrap ${
             activeTab === 'votes'
               ? 'border-accent text-ink'
-              : 'border-transparent text-faint hover:text-ink'
+              : 'border-transparent text-muted hover:text-ink'
           }`}
         >
           Votes ({votes.length})
         </button>
 
-        {/* Tab 3: Following (n) */}
         <button
           type="button"
           role="tab"
           aria-selected={activeTab === 'subscriptions'}
           onClick={() => onTabChange('subscriptions')}
-          className={`flex-1 text-center py-2.5 font-bold text-sm sm:text-base transition-colors border-b-2 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+          className={`flex-1 lg:flex-none lg:px-6 text-center py-3 font-semibold text-sm sm:text-base transition-colors border-b-2 cursor-pointer whitespace-nowrap ${
             activeTab === 'subscriptions'
               ? 'border-accent text-ink'
-              : 'border-transparent text-faint hover:text-ink'
+              : 'border-transparent text-muted hover:text-ink'
           }`}
         >
-          Following ({subscriptions.length})
+          Saved ({subscriptions.length})
         </button>
       </div>
 
-      {/* ── Tab Panels ── */}
-      <div className="flex flex-col space-y-2.5">
-        {/* ── 1. Entries List ── */}
-        {activeTab === 'applications' && (
-          applications.length === 0 ? (
-            <div className="bg-surface border border-line rounded-lg p-8 text-center my-2">
-              <span className="text-3xl block mb-2" role="img" aria-label="Inbox">📝</span>
-              <p className="text-sm text-muted font-medium">
+      {/* Tab Panels — 1 col on mobile, 2 cols on md+/desktop */}
+      <div>
+        {activeTab === 'applications' &&
+          (applications.length === 0 ? (
+            <div className="bg-surface border border-line rounded-2xl p-10 text-center space-y-3">
+              <div className="w-12 h-12 rounded-full bg-surface-2 border border-line flex items-center justify-center mx-auto text-muted">
+                <FileText size={20} />
+              </div>
+              <p className="text-sm text-muted">
                 No entries yet. Submit an application in open contests.
               </p>
               <Link
                 href="/"
-                className="mt-4 inline-flex items-center gap-1 text-xs font-bold text-accent hover:opacity-80"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-accent hover:text-accent-soft transition-colors"
               >
-                Browse contests →
+                <span>Browse contests</span>
+                <ArrowRight size={13} />
               </Link>
             </div>
           ) : (
-            applications.map((item) => (
+            <div className="grid grid-cols-1 md:grid-cols-2 card-gap">
+              {applications.map((item) => (
+                <Link
+                  key={item.id}
+                  href={`/contest/${item.contestId}`}
+                  className="bg-surface border border-line hover:border-line-strong rounded-2xl p-3.5 flex items-center justify-between gap-3.5 transition-all active:scale-[0.99] group"
+                >
+                  <div className="relative w-12 h-12 sm:w-14 sm:h-14 rounded-xl overflow-hidden shrink-0 border border-line bg-surface-2 flex items-center justify-center">
+                    <LazyImage
+                      src={item.photoUrl}
+                      alt={item.contestTitle}
+                      fill
+                      className="object-cover group-hover:scale-105 transition-transform"
+                      fallbackText={item.contestTitle}
+                    />
+                  </div>
+
+                  <div className="flex-1 min-w-0">
+                    <h2 className="text-sm sm:text-[15px] font-bold text-ink font-display truncate leading-snug">
+                      {item.contestTitle}
+                    </h2>
+                    <p className="text-xs text-muted truncate mt-0.5 tabular-nums">
+                      {item.votesCount !== undefined
+                        ? `${item.votesCount.toLocaleString('en-US')} votes`
+                        : ''}
+                      {item.votesCount !== undefined && item.rankText ? ' · ' : ''}
+                      {item.rankText || ''}
+                    </p>
+                  </div>
+
+                  {renderStatusLabel(item.status)}
+                </Link>
+              ))}
+            </div>
+          ))}
+
+        {activeTab === 'votes' &&
+          (votes.length === 0 ? (
+            <div className="bg-surface border border-line rounded-2xl p-10 text-center space-y-3">
+              <div className="w-12 h-12 rounded-full bg-surface-2 border border-line flex items-center justify-center mx-auto text-muted">
+                <Vote size={20} />
+              </div>
+              <p className="text-sm text-muted">
+                No votes cast yet. Vote in battles to build your Trust Index.
+              </p>
               <Link
-                key={item.id}
-                href={`/contest/${item.contestId}`}
-                className="bg-surface border border-line hover:border-line-strong rounded-lg p-3 flex items-center justify-between gap-3 transition-all active:scale-[0.99] group"
+                href="/?tab=battles"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-accent hover:text-accent-soft transition-colors"
               >
-                {/* 40px Thumbnail */}
-                <div className="relative w-10 h-10 rounded-lg overflow-hidden shrink-0 border border-line bg-surface-2 flex items-center justify-center">
-                  <LazyImage
-                    src={item.photoUrl}
-                    alt={item.contestTitle}
-                    fill
-                    className="object-cover group-hover:scale-105 transition-transform"
-                    fallbackText={item.contestTitle}
-                  />
-                </div>
-
-                {/* Uppercase Title + One-line Meta */}
-                <div className="flex-1 min-w-0 pr-1">
-                  <h2 className="text-sm font-bold text-ink uppercase tracking-tight truncate leading-tight">
-                    {item.contestTitle}
-                  </h2>
-                  <p className="text-xs text-muted truncate mt-0.5 leading-snug">
-                    {item.votesCount !== undefined ? `${item.votesCount.toLocaleString('en-US')} votes` : ''}
-                    {item.votesCount !== undefined && item.rankText ? ' · ' : ''}
-                    {item.rankText || ''}
-                  </p>
-                </div>
-
-                {/* Status Pill */}
-                {renderStatusPill(item.status)}
+                <span>Vote in battles</span>
+                <ArrowRight size={13} />
               </Link>
-            ))
-          )
-        )}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 card-gap">
+              {votes.map((vote) => (
+                <Link
+                  key={vote.id}
+                  href={`/contest/${vote.contestId}`}
+                  className="bg-surface border border-line hover:border-line-strong rounded-2xl p-3.5 flex items-center justify-between gap-3.5 transition-all active:scale-[0.99] group"
+                >
+                  <div className="relative w-12 h-12 sm:w-14 sm:h-14 rounded-xl overflow-hidden shrink-0 border border-line bg-surface-2 flex items-center justify-center">
+                    <LazyImage
+                      src={vote.photoUrl}
+                      alt={vote.contestTitle}
+                      fill
+                      className="object-cover group-hover:scale-105 transition-transform"
+                      fallbackText={vote.contestTitle}
+                    />
+                  </div>
 
-        {/* ── 2. Votes List ── */}
-        {activeTab === 'votes' && (
-          votes.length === 0 ? (
-            <div className="bg-surface border border-line rounded-lg p-8 text-center my-2">
-              <span className="text-3xl block mb-2" role="img" aria-label="Ballot">🗳️</span>
-              <p className="text-sm text-muted font-medium">
-                No votes cast yet. Vote in battles to build reputation.
+                  <div className="flex-1 min-w-0">
+                    <h2 className="text-sm sm:text-[15px] font-bold text-ink font-display truncate leading-snug">
+                      {vote.contestTitle}
+                    </h2>
+                    <p className="text-xs text-muted truncate mt-0.5 tabular-nums">
+                      {vote.dateText}
+                      {vote.trustWeight ? ` · Weight ×${vote.trustWeight}` : ''}
+                    </p>
+                  </div>
+
+                  <span className="shrink-0 text-xs font-semibold text-accent whitespace-nowrap">
+                    Voted
+                  </span>
+                </Link>
+              ))}
+            </div>
+          ))}
+
+        {activeTab === 'subscriptions' &&
+          (subscriptions.length === 0 ? (
+            <div className="bg-surface border border-line rounded-2xl p-10 text-center space-y-3">
+              <div className="w-12 h-12 rounded-full bg-surface-2 border border-line flex items-center justify-center mx-auto text-muted">
+                <Bookmark size={20} />
+              </div>
+              <p className="text-sm text-muted">
+                No saved battles or contests yet.
               </p>
               <Link
                 href="/"
-                className="mt-4 inline-flex items-center gap-1 text-xs font-bold text-accent hover:opacity-80"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-accent hover:text-accent-soft transition-colors"
               >
-                Vote in battles →
+                <span>Find contests</span>
+                <ArrowRight size={13} />
               </Link>
             </div>
           ) : (
-            votes.map((vote) => (
-              <Link
-                key={vote.id}
-                href={`/contest/${vote.contestId}`}
-                className="bg-surface border border-line hover:border-line-strong rounded-lg p-3 flex items-center justify-between gap-3 transition-all active:scale-[0.99] group"
-              >
-                {/* 40px Thumbnail */}
-                <div className="relative w-10 h-10 rounded-lg overflow-hidden shrink-0 border border-line bg-surface-2 flex items-center justify-center">
-                  <LazyImage
-                    src={vote.photoUrl}
-                    alt={vote.contestTitle}
-                    fill
-                    className="object-cover group-hover:scale-105 transition-transform"
-                    fallbackText={vote.contestTitle}
-                  />
-                </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 card-gap">
+              {subscriptions.map((sub) => (
+                <Link
+                  key={sub.id}
+                  href={`/contest/${sub.contestId}`}
+                  className="bg-surface border border-line hover:border-line-strong rounded-2xl p-3.5 flex items-center justify-between gap-3.5 transition-all active:scale-[0.99] group"
+                >
+                  <div className="relative w-12 h-12 sm:w-14 sm:h-14 rounded-xl overflow-hidden shrink-0 border border-line bg-surface-2 flex items-center justify-center">
+                    <LazyImage
+                      src={sub.photoUrl}
+                      alt={sub.contestTitle}
+                      fill
+                      className="object-cover group-hover:scale-105 transition-transform"
+                      fallbackText={sub.contestTitle}
+                    />
+                  </div>
 
-                {/* Uppercase Title + One-line Meta */}
-                <div className="flex-1 min-w-0 pr-1">
-                  <h2 className="text-sm font-bold text-ink uppercase tracking-tight truncate leading-tight">
-                    {vote.contestTitle}
-                  </h2>
-                  <p className="text-xs text-muted truncate mt-0.5 leading-snug">
-                    {vote.dateText}
-                    {vote.trustWeight ? ` · Weight ×${vote.trustWeight}` : ''}
-                  </p>
-                </div>
+                  <div className="flex-1 min-w-0">
+                    <h2 className="text-sm sm:text-[15px] font-bold text-ink font-display truncate leading-snug">
+                      {sub.contestTitle}
+                    </h2>
+                    <p className="text-xs text-muted truncate mt-0.5">
+                      {sub.metaText}
+                    </p>
+                  </div>
 
-                {/* Status Pill */}
-                <span className="shrink-0 px-3 py-1 rounded-full text-xs font-bold bg-accent-solid text-white shadow-xs">
-                  Voting
-                </span>
-              </Link>
-            ))
-          )
-        )}
-
-        {/* ── 3. Following List ── */}
-        {activeTab === 'subscriptions' && (
-          subscriptions.length === 0 ? (
-            <div className="bg-surface border border-line rounded-lg p-8 text-center my-2">
-              <span className="text-3xl block mb-2" role="img" aria-label="Star">⭐</span>
-              <p className="text-sm text-muted font-medium">
-                You are not following any contests yet.
-              </p>
-              <Link
-                href="/"
-                className="mt-4 inline-flex items-center gap-1 text-xs font-bold text-accent hover:opacity-80"
-              >
-                Find contests →
-              </Link>
+                  {renderStatusLabel(sub.statusText)}
+                </Link>
+              ))}
             </div>
-          ) : (
-            subscriptions.map((sub) => (
-              <Link
-                key={sub.id}
-                href={`/contest/${sub.contestId}`}
-                className="bg-surface border border-line hover:border-line-strong rounded-lg p-3 flex items-center justify-between gap-3 transition-all active:scale-[0.99] group"
-              >
-                {/* 40px Thumbnail */}
-                <div className="relative w-10 h-10 rounded-lg overflow-hidden shrink-0 border border-line bg-surface-2 flex items-center justify-center">
-                  <LazyImage
-                    src={sub.photoUrl}
-                    alt={sub.contestTitle}
-                    fill
-                    className="object-cover group-hover:scale-105 transition-transform"
-                    fallbackText={sub.contestTitle}
-                  />
-                </div>
-
-                {/* Uppercase Title + One-line Meta */}
-                <div className="flex-1 min-w-0 pr-1">
-                  <h2 className="text-sm font-bold text-ink uppercase tracking-tight truncate leading-tight">
-                    {sub.contestTitle}
-                  </h2>
-                  <p className="text-xs text-muted truncate mt-0.5 leading-snug">
-                    {sub.metaText}
-                  </p>
-                </div>
-
-                {/* Status Pill */}
-                {renderStatusPill(sub.statusText)}
-              </Link>
-            ))
-          )
-        )}
+          ))}
       </div>
     </div>
   );

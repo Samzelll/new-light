@@ -363,6 +363,30 @@ export async function extendContestDeadline(
   }
 }
 
+const SAVED_CONTESTS_STORAGE_KEY = 'opinion_net_saved_contests';
+
+export function getLocalSavedContestIds(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(SAVED_CONTESTS_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function setLocalSavedContestIds(ids: string[]) {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(SAVED_CONTESTS_STORAGE_KEY, JSON.stringify(Array.from(new Set(ids))));
+  } catch {}
+}
+
+export function isContestSavedLocally(contestId: string): boolean {
+  return getLocalSavedContestIds().includes(contestId);
+}
+
 function subscriptionDocId(userId: string, contestId: string): string {
   const safeContest = contestId.replace(/[^a-zA-Z0-9_-]/g, '_');
   const raw = `${userId}_${safeContest}`;
@@ -372,8 +396,10 @@ function subscriptionDocId(userId: string, contestId: string): string {
 export async function subscribeToContest(
   contestId: string
 ): Promise<{ error: string | null }> {
+  setLocalSavedContestIds([...getLocalSavedContestIds(), contestId]);
+
   const user = auth.currentUser;
-  if (!user) return { error: 'Authentication required' };
+  if (!user) return { error: null };
 
   const subId = subscriptionDocId(user.uid, contestId);
   try {
@@ -392,8 +418,10 @@ export async function subscribeToContest(
 export async function unsubscribeFromContest(
   contestId: string
 ): Promise<{ error: string | null }> {
+  setLocalSavedContestIds(getLocalSavedContestIds().filter((id) => id !== contestId));
+
   const user = auth.currentUser;
-  if (!user) return { error: 'Authentication required' };
+  if (!user) return { error: null };
 
   const subId = subscriptionDocId(user.uid, contestId);
   try {
@@ -408,15 +436,18 @@ export async function getMySubscriptions(): Promise<{
   data: string[];
   error: string | null;
 }> {
+  const localIds = getLocalSavedContestIds();
   const user = auth.currentUser;
-  if (!user) return { data: [], error: null };
+  if (!user) return { data: localIds, error: null };
 
   try {
     const snap = await getDocs(
       query(collection(db, 'contest_subscriptions'), where('user_id', '==', user.uid))
     );
+    const remoteIds = snap.docs.map((d) => (d.data() as { contest_id: string }).contest_id);
+    const merged = Array.from(new Set([...remoteIds, ...localIds]));
     return {
-      data: snap.docs.map((d) => (d.data() as { contest_id: string }).contest_id),
+      data: merged,
       error: null,
     };
   } catch (err) {

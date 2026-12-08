@@ -12,18 +12,13 @@ export function BrandMark({ className = '' }: { className?: string }) {
     <Link
       href="/"
       aria-label="Opinion Net home"
-      className={`items-center gap-2.5 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 ${className}`}
+      className={`items-center gap-2.5 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 whitespace-nowrap shrink-0 ${className}`}
     >
       <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[10px] bg-accent text-on-accent">
         <Flame size={18} strokeWidth={2.2} />
       </span>
-      <span className="hidden leading-tight md:block">
-        <span className="block font-display text-title font-semibold text-ink">
-          Opinion Net
-        </span>
-        <span className="hidden text-caption uppercase tracking-wide text-faint lg:block">
-          Contest platform
-        </span>
+      <span className="hidden font-display text-title font-semibold tracking-tight text-ink md:block whitespace-nowrap">
+        Opinion Net
       </span>
     </Link>
   );
@@ -99,7 +94,7 @@ export function AvatarButton({
     <button
       type="button"
       onClick={onClick}
-      aria-label="Open profile menu"
+      aria-label="Open menu"
       className={`group relative grid h-11 w-11 shrink-0 place-items-center rounded-full p-0.5 transition-transform active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 motion-reduce:transition-none ${className}`}
     >
       <span className="relative flex h-10 w-10 items-center justify-center overflow-hidden rounded-full border border-accent/50 bg-surface-2 ring-1 ring-accent/30 shadow-sm transition-all group-hover:border-accent group-hover:ring-accent/50">

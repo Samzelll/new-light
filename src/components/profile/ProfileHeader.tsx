@@ -16,6 +16,7 @@ export interface ProfileHeaderProps {
   onEditClick: () => void;
   onBackClick?: () => void;
   backHref?: string;
+  hideTopBar?: boolean;
 }
 
 export function ProfileHeader({
@@ -28,45 +29,43 @@ export function ProfileHeader({
   onEditClick,
   onBackClick,
   backHref = '/',
+  hideTopBar = false,
 }: ProfileHeaderProps) {
-  // Only show role pill for admins / moderators. Regular users see none.
-  const showAdminPill = role && (isAdmin(role) || canModerateContests(role) || role === 'admin' || role === 'developer');
-
-  // Trust progress: 0 to 1000 scale
+  const showAdminRole =
+    role && (isAdmin(role) || canModerateContests(role) || role === 'admin' || role === 'developer');
   const trustPercent = Math.min(100, Math.max(0, (trustScore / 1000) * 100));
 
   return (
     <div className="w-full flex flex-col">
-      {/* ── Top Bar: Back button (left) and Edit pencil button (right) ── */}
-      {/* No title, no search, no sign-out, no create/moderation icons here */}
-      <header className="flex items-center justify-between py-3">
-        <Link
-          href={backHref}
-          onClick={() => {
-            if (onBackClick) {
-              onBackClick();
-            }
-          }}
-          aria-label="Back to Home"
-          className="w-10 h-10 rounded-full text-accent hover:opacity-80 flex items-center justify-center transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent -ml-2 cursor-pointer"
-        >
-          <ChevronLeft size={28} strokeWidth={2.5} />
-        </Link>
+      {!hideTopBar && (
+        <header className="flex items-center justify-between py-3">
+          <Link
+            href={backHref}
+            onClick={() => {
+              if (onBackClick) {
+                onBackClick();
+              }
+            }}
+            aria-label="Back to Home"
+            className="w-10 h-10 rounded-full text-accent hover:opacity-80 flex items-center justify-center transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent -ml-2 cursor-pointer"
+          >
+            <ChevronLeft size={28} strokeWidth={2.5} />
+          </Link>
 
-        <button
-          type="button"
-          onClick={onEditClick}
-          aria-label="Edit Profile"
-          className="w-10 h-10 rounded-full text-accent hover:opacity-80 flex items-center justify-center transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent -mr-2 cursor-pointer"
-        >
-          <Pencil size={22} strokeWidth={2.2} />
-        </button>
-      </header>
+          <button
+            type="button"
+            onClick={onEditClick}
+            aria-label="Edit Profile"
+            className="w-10 h-10 rounded-full text-accent hover:opacity-80 flex items-center justify-center transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent -mr-2 cursor-pointer"
+          >
+            <Pencil size={22} strokeWidth={2.2} />
+          </button>
+        </header>
+      )}
 
-      {/* ── Centered Profile Block ── */}
+      {/* Centered Profile Identity */}
       <div className="flex flex-col items-center text-center mt-1">
-        {/* Avatar (108px, 3px accent ring) */}
-        <div className="relative w-[108px] h-[108px] rounded-full ring-3 ring-accent overflow-hidden bg-surface-2 flex items-center justify-center shadow-lg">
+        <div className="relative w-[104px] h-[104px] rounded-full ring-2 ring-accent overflow-hidden bg-surface-2 flex items-center justify-center shadow-lg">
           {avatarUrl ? (
             <LazyImage
               src={avatarUrl}
@@ -77,38 +76,36 @@ export function ProfileHeader({
             />
           ) : (
             <div className="w-full h-full flex items-center justify-center bg-surface-2 text-accent">
-              <User size={54} strokeWidth={2} className="translate-y-1" />
+              <User size={50} strokeWidth={2} className="translate-y-1" />
             </div>
           )}
         </div>
 
-        {/* Display name (font-display 28px font-bold text-ink) */}
-        <h1 className="font-display text-[28px] font-bold text-ink mt-3 leading-tight tracking-tight truncate max-w-full px-4">
+        <h1 className="font-display text-[26px] sm:text-[28px] font-bold text-ink mt-3 leading-tight tracking-tight truncate max-w-full px-2">
           {displayName}
         </h1>
 
-        {/* @username with a small role pill ("Admin" only for admins/moderators) */}
-        <div className="flex items-center justify-center gap-1.5 mt-1">
-          <span className="text-sm font-medium text-muted">
-            @{username || 'user'}
-          </span>
-          {showAdminPill && (
-            <span className="bg-accent/15 text-accent-soft px-2.5 py-0.5 rounded-full text-xs font-bold">
-              Admin
-            </span>
+        <div className="flex items-center justify-center gap-1.5 mt-1 text-sm">
+          <span className="font-medium text-muted">@{username || 'user'}</span>
+          {showAdminRole && (
+            <>
+              <span className="text-faint">·</span>
+              <span className="text-accent-soft font-semibold capitalize">
+                {role === 'developer' ? 'Admin' : role}
+              </span>
+            </>
           )}
         </div>
 
-        {/* Bio (max 1 line, truncate) */}
         {bio ? (
-          <p className="text-sm text-muted mt-1.5 max-w-full px-4 truncate font-normal leading-relaxed">
+          <p className="text-sm text-muted mt-2 max-w-full px-2 line-clamp-2 font-normal leading-relaxed">
             {bio}
           </p>
         ) : null}
 
-        {/* Trust row: label "Trust", slim progress bar, numeric value */}
-        <div className="w-full flex items-center justify-between mt-3.5 px-1 sm:px-2">
-          <span className="text-sm font-semibold text-muted shrink-0">
+        {/* Trust bar */}
+        <div className="w-full flex items-center justify-between mt-4 px-1">
+          <span className="text-xs font-semibold uppercase tracking-wider text-muted shrink-0">
             Trust
           </span>
           <div
@@ -124,7 +121,7 @@ export function ProfileHeader({
               style={{ width: `${trustPercent}%` }}
             />
           </div>
-          <span className="text-sm font-bold text-ink shrink-0 tabular-nums">
+          <span className="text-sm font-bold text-ink shrink-0 tabular-nums font-display">
             {trustScore}
           </span>
         </div>

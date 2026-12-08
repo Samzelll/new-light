@@ -1,16 +1,15 @@
 "use client";
 
 import React, { useState, useEffect, useRef, useId } from 'react';
-import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import Image from 'next/image';
-import { ArrowLeft, Share2, X, Check, AlertCircle } from 'lucide-react';
+import { Share2, X, Check, AlertCircle } from 'lucide-react';
 import type { Contest } from '@/services/contestService';
 import type { Participant } from '@/services/participantService';
 import { resolveImageUrl, shouldBeUnoptimized } from '@/services/storageService';
 import { LazyImage } from '@/components/common/LazyImage';
+import { PageHeader } from '@/components/layout/PageHeader';
 
-// Default rule sections when contest.rulesSections is not provided
 const DEFAULT_RULES_SECTIONS = [
   {
     title: 'Who can join',
@@ -29,10 +28,6 @@ const DEFAULT_RULES_SECTIONS = [
     body: 'Community 1v1 battle match-ups with Trust Index weighting to ensure fair and tamper-proof evaluation.',
   },
   {
-    title: 'Prizes',
-    body: 'Top winners receive cash awards, winner badges, and a prominent feature on the Opinion Net homepage and spotlight.',
-  },
-  {
     title: 'Not allowed',
     body: 'Plagiarism, uncredited third-party assets, deceptive AI generation without disclosure, or offensive material.',
   },
@@ -45,22 +40,17 @@ const DEFAULT_QUICK_RULES = [
   'Winner determined by community Trust Index',
 ];
 
-// ─────────────────────────────────────────────────────────────────────────────
-// QuickFacts Component (Three quick-fact tiles in a row)
-// ─────────────────────────────────────────────────────────────────────────────
 export interface QuickFactsProps {
   spotsLeft: number | string;
   daysLeft: number;
   isDeadlinePassed: boolean;
-  prize: string;
 }
 
-export function QuickFacts({ spotsLeft, daysLeft, isDeadlinePassed, prize }: QuickFactsProps) {
+export function QuickFacts({ spotsLeft, daysLeft, isDeadlinePassed }: QuickFactsProps) {
   return (
-    <div className="grid grid-cols-3 gap-2.5 my-4 sm:my-5" role="region" aria-label="Contest quick facts">
-      {/* Spots left tile */}
-      <div className="bg-surface border border-line rounded-2xl p-3 text-center flex flex-col items-center justify-center transition-colors">
-        <span className="text-base sm:text-lg font-bold text-ink tracking-tight font-display">
+    <div className="grid grid-cols-2 card-gap my-3.5 md:my-5" role="region" aria-label="Contest quick facts">
+      <div className="bg-surface lg:bg-bg border border-line rounded-2xl p-3 text-center flex flex-col items-center justify-center">
+        <span className="text-base sm:text-lg font-bold text-ink tracking-tight font-display tabular-nums">
           {spotsLeft}
         </span>
         <span className="text-[11px] font-semibold text-muted uppercase tracking-wider mt-0.5">
@@ -68,32 +58,22 @@ export function QuickFacts({ spotsLeft, daysLeft, isDeadlinePassed, prize }: Qui
         </span>
       </div>
 
-      {/* Days left tile */}
-      <div className="bg-surface border border-line rounded-2xl p-3 text-center flex flex-col items-center justify-center transition-colors">
-        <span className={`text-base sm:text-lg font-bold tracking-tight font-display ${isDeadlinePassed ? 'text-danger' : 'text-ink'}`}>
+      <div className="bg-surface lg:bg-bg border border-line rounded-2xl p-3 text-center flex flex-col items-center justify-center">
+        <span
+          className={`text-base sm:text-lg font-bold tracking-tight font-display tabular-nums ${
+            isDeadlinePassed ? 'text-danger' : 'text-ink'
+          }`}
+        >
           {isDeadlinePassed ? '0d' : `${daysLeft}d`}
         </span>
         <span className="text-[11px] font-semibold text-muted uppercase tracking-wider mt-0.5">
           {isDeadlinePassed ? 'Closed' : 'To apply'}
         </span>
       </div>
-
-      {/* Prize tile */}
-      <div className="bg-surface border border-line rounded-2xl p-3 text-center flex flex-col items-center justify-center transition-colors">
-        <span className="text-base sm:text-lg font-bold text-accent tracking-tight truncate max-w-full px-1 font-display">
-          {prize}
-        </span>
-        <span className="text-[11px] font-semibold text-muted uppercase tracking-wider mt-0.5">
-          Prize
-        </span>
-      </div>
     </div>
   );
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// RulesSheet Component (Full rules bottom sheet)
-// ─────────────────────────────────────────────────────────────────────────────
 export interface RulesSheetProps {
   isOpen: boolean;
   onClose: () => void;
@@ -107,7 +87,6 @@ export function RulesSheet({ isOpen, onClose, rulesSections, contestTitle }: Rul
   const touchCurrentY = useRef<number | null>(null);
   const titleId = useId();
 
-  // Focus trap & Escape key listener
   useEffect(() => {
     if (!isOpen) return;
 
@@ -145,14 +124,11 @@ export function RulesSheet({ isOpen, onClose, rulesSections, contestTitle }: Rul
     };
 
     window.addEventListener('keydown', handleKeyDown);
-
-    // Initial focus on sheet close button or container
     const timer = setTimeout(() => {
       const closeBtn = sheetRef.current?.querySelector<HTMLElement>('button');
       closeBtn?.focus();
     }, 50);
 
-    // Prevent background scrolling while sheet is open
     const originalOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
 
@@ -163,7 +139,6 @@ export function RulesSheet({ isOpen, onClose, rulesSections, contestTitle }: Rul
     };
   }, [isOpen, onClose]);
 
-  // Touch swipe-down tracking
   const handleTouchStart = (e: React.TouchEvent) => {
     touchStartY.current = e.touches[0].clientY;
   };
@@ -174,9 +149,7 @@ export function RulesSheet({ isOpen, onClose, rulesSections, contestTitle }: Rul
 
   const handleTouchEnd = () => {
     if (touchStartY.current !== null && touchCurrentY.current !== null) {
-      const diffY = touchCurrentY.current - touchStartY.current;
-      // If swiped down more than 60px, close the sheet
-      if (diffY > 60) {
+      if (touchCurrentY.current - touchStartY.current > 60) {
         onClose();
       }
     }
@@ -187,26 +160,24 @@ export function RulesSheet({ isOpen, onClose, rulesSections, contestTitle }: Rul
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center font-sans">
-      {/* Dimmed backdrop */}
+    <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center md:p-4 font-sans">
       <div
         className="fixed inset-0 bg-scrim backdrop-blur-xs transition-opacity animate-fade-in"
         onClick={onClose}
         aria-hidden="true"
       />
 
-      {/* Bottom Sheet dialog container (stays max-w-md, leaves bottom bar accessible) */}
       <div
         ref={sheetRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="relative w-full max-w-md bg-surface-2 border-t border-x border-line rounded-t-3xl shadow-2xl z-50 flex flex-col max-h-[85vh] animate-slide-up outline-none focus-visible:ring-2 focus-visible:ring-accent text-ink"
+        className="relative w-full max-w-lg bg-surface-2 border-t border-x md:border border-line rounded-t-3xl md:rounded-2xl shadow-2xl z-50 flex flex-col max-h-[85vh] animate-slide-up outline-none focus-visible:ring-2 focus-visible:ring-accent text-ink"
         tabIndex={-1}
       >
-        {/* Drag handle area with swipe down gestures */}
+        {/* Drag handle on mobile only */}
         <div
-          className="pt-3 pb-2 cursor-grab active:cursor-grabbing touch-none select-none"
+          className="pt-3 pb-2 cursor-grab active:cursor-grabbing touch-none select-none md:hidden"
           onTouchStart={handleTouchStart}
           onTouchMove={handleTouchMove}
           onTouchEnd={handleTouchEnd}
@@ -215,35 +186,30 @@ export function RulesSheet({ isOpen, onClose, rulesSections, contestTitle }: Rul
           <div className="w-12 h-1.5 bg-line-strong rounded-full mx-auto" />
         </div>
 
-        {/* Sheet Header */}
-        <div className="px-5 pb-3 pt-1 flex items-center justify-between border-b border-line">
-          <div>
-            <h2 id={titleId} className="text-base sm:text-lg font-bold uppercase tracking-tight text-ink font-display">
-              Rules & Conditions
+        <div className="px-5 pb-3.5 pt-2 md:pt-5 flex items-center justify-between border-b border-line">
+          <div className="min-w-0 pr-3">
+            <h2 id={titleId} className="text-base sm:text-lg font-bold tracking-tight text-ink font-display">
+              Rules &amp; Conditions
             </h2>
-            <p className="text-xs text-muted truncate max-w-[240px]">
-              {contestTitle}
-            </p>
+            <p className="text-xs text-muted truncate">{contestTitle}</p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close rules sheet"
-            className="w-8 h-8 rounded-full bg-surface hover:bg-surface-2 text-muted hover:text-ink flex items-center justify-center transition-colors border border-line focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            className="w-9 h-9 rounded-full bg-surface hover:bg-surface-2 text-muted hover:text-ink flex items-center justify-center transition-colors border border-line shrink-0"
           >
-            <X size={18} strokeWidth={2.5} />
+            <X size={18} strokeWidth={2.2} />
           </button>
         </div>
 
-        {/* Internal Scrollable Content */}
-        <div className="px-5 pt-4 pb-28 overflow-y-auto space-y-5 text-sm">
+        <div className="px-5 pt-4 pb-24 md:pb-6 overflow-y-auto space-y-5 text-sm">
           {rulesSections.map((section, idx) => (
             <div key={idx} className="space-y-1.5">
-              <h3 className="font-bold text-ink text-sm sm:text-base tracking-wide flex items-center gap-2 font-display">
-                <span className="w-1.5 h-1.5 rounded-full bg-accent" />
+              <h3 className="font-bold text-ink text-sm sm:text-base tracking-wide font-display">
                 {section.title}
               </h3>
-              <p className="text-muted text-xs sm:text-sm leading-relaxed pl-3.5 border-l border-line">
+              <p className="text-muted text-xs sm:text-sm leading-relaxed">
                 {section.body}
               </p>
             </div>
@@ -254,9 +220,6 @@ export function RulesSheet({ isOpen, onClose, rulesSections, contestTitle }: Rul
   );
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// ContestPage Component (Registration Open View)
-// ─────────────────────────────────────────────────────────────────────────────
 export interface ContestPageProps {
   contest: Contest;
   participants?: Participant[];
@@ -264,20 +227,16 @@ export interface ContestPageProps {
 }
 
 export function ContestPage({ contest, participants = [], userHasApplied = false }: ContestPageProps) {
-  const router = useRouter();
   const [isRulesOpen, setIsRulesOpen] = useState(false);
   const [shareToast, setShareToast] = useState<string | null>(null);
   const rulesTriggerRef = useRef<HTMLButtonElement>(null);
 
-  // Compute spots left
   const capacity = contest.max_participants;
   const entriesCount = participants.length;
-  const spotsLeft = capacity !== null && capacity !== undefined
-    ? Math.max(0, capacity - entriesCount)
-    : 'Open';
+  const spotsLeft =
+    capacity !== null && capacity !== undefined ? Math.max(0, capacity - entriesCount) : 'Open';
   const isContestFull = typeof spotsLeft === 'number' && spotsLeft <= 0;
 
-  // Compute days left to apply
   const now = new Date();
   const deadline = contest.registration_end ? new Date(contest.registration_end) : null;
   let daysLeft = 0;
@@ -292,20 +251,15 @@ export function ContestPage({ contest, participants = [], userHasApplied = false
     }
   }
 
-  // Prize text
-  const prize = contest.prize || '$1,500';
+  const quickRules =
+    contest.quickRules && contest.quickRules.length >= 3
+      ? contest.quickRules.slice(0, 5)
+      : DEFAULT_QUICK_RULES;
+  const rulesSections =
+    contest.rulesSections && contest.rulesSections.length > 0
+      ? contest.rulesSections.filter((s) => !/prize|award|приз/i.test(s.title))
+      : DEFAULT_RULES_SECTIONS;
 
-  // Quick rules data (exactly 3-5 items)
-  const quickRules = contest.quickRules && contest.quickRules.length >= 3
-    ? contest.quickRules.slice(0, 5)
-    : DEFAULT_QUICK_RULES;
-
-  // Rules sections data
-  const rulesSections = contest.rulesSections && contest.rulesSections.length > 0
-    ? contest.rulesSections
-    : DEFAULT_RULES_SECTIONS;
-
-  // Share handler with navigator.share and copy-link fallback
   const handleShare = async () => {
     const url = typeof window !== 'undefined' ? window.location.href : '';
     const shareData = {
@@ -323,11 +277,10 @@ export function ContestPage({ contest, participants = [], userHasApplied = false
       }
     }
 
-    // Fallback: Copy link
     try {
       if (typeof navigator !== 'undefined' && navigator.clipboard) {
         await navigator.clipboard.writeText(url);
-        setShareToast('Link copied to clipboard!');
+        setShareToast('Link copied to clipboard');
         setTimeout(() => setShareToast(null), 3000);
       }
     } catch {
@@ -336,12 +289,6 @@ export function ContestPage({ contest, participants = [], userHasApplied = false
     }
   };
 
-  // Back handler
-  const handleBack = () => {
-    router.push('/');
-  };
-
-  // Handle closing sheet and restoring focus
   const handleCloseRules = () => {
     setIsRulesOpen(false);
     setTimeout(() => {
@@ -349,7 +296,6 @@ export function ContestPage({ contest, participants = [], userHasApplied = false
     }, 50);
   };
 
-  // Button disabled state & text
   const isRegisterDisabled = isContestFull || isDeadlinePassed || userHasApplied;
   let registerButtonLabel = 'Register entry';
   let registerDisabledReason = '';
@@ -366,9 +312,8 @@ export function ContestPage({ contest, participants = [], userHasApplied = false
 
   const coverUrl = contest.cover_url
     ? resolveImageUrl(contest.cover_url, 'contests')
-    : 'https://images.unsplash.com/photo-1554068865-24cecd4e34b8?w=1080&q=80';
+    : '/img/contests/tennis_balls.jpg';
 
-  // Extract thumbnails for participants when entries > 0
   const participantPhotos = participants
     .map((p) => {
       const rawPhoto = p.submission_data?.photos?.[0];
@@ -381,200 +326,233 @@ export function ContestPage({ contest, participants = [], userHasApplied = false
     })
     .filter((p) => Boolean(p.photo));
 
+  const renderRegisterCta = () => (
+    <div className="flex flex-col items-center gap-2 w-full">
+      {isRegisterDisabled && registerDisabledReason && (
+        <span className="text-xs font-semibold text-danger flex items-center gap-1.5">
+          <AlertCircle size={13} />
+          {registerDisabledReason}
+        </span>
+      )}
+
+      {isRegisterDisabled ? (
+        <button
+          type="button"
+          disabled
+          className="w-full py-3.5 px-6 rounded-xl font-semibold text-sm sm:text-base bg-surface-2 text-faint cursor-not-allowed border border-line text-center"
+        >
+          {registerButtonLabel}
+        </button>
+      ) : (
+        <Link
+          href={`/apply/${contest.id}`}
+          className="w-full py-3.5 px-6 rounded-xl font-semibold text-sm sm:text-base bg-accent-solid hover:bg-accent-hover text-white transition-all shadow-lg active:scale-[0.99] text-center flex items-center justify-center"
+        >
+          {registerButtonLabel}
+        </Link>
+      )}
+    </div>
+  );
+
   return (
-    <div className="min-h-screen bg-bg text-ink flex flex-col items-center font-sans">
-      {/* Mobile-first Max-W-MD Viewport Frame */}
-      <main className="w-full max-w-md min-h-screen flex flex-col relative pb-28 bg-bg">
-        {/* ── Toast notification for share copy fallback ── */}
-        {shareToast && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="fixed top-4 inset-x-0 mx-auto w-fit z-[70] bg-surface-2 border border-accent text-ink text-xs font-bold px-4 py-2 rounded-full shadow-xl flex items-center gap-2 animate-fade-in"
-          >
-            <Check size={14} className="text-accent" strokeWidth={3} />
-            <span>{shareToast}</span>
-          </div>
-        )}
-
-        {/* ── COVER IMAGE WITH OVERLAID BUTTONS ── */}
-        <div className="relative w-full h-48 bg-surface overflow-hidden">
-          <Image
-            src={coverUrl}
-            alt={contest.title}
-            fill
-            sizes="(max-width: 640px) 100vw, 448px"
-            className="object-cover"
-            priority
-            unoptimized={shouldBeUnoptimized(coverUrl)}
-            referrerPolicy="no-referrer"
-          />
-          {/* Subtle gradient overlay on cover */}
-          <div className="absolute inset-0 bg-gradient-to-b from-black/60 via-transparent to-black/80 pointer-events-none" />
-
-          {/* Overlaid round back button (top-left) */}
-          <Link
-            href="/"
-            aria-label="Go back"
-            className="absolute top-3 left-3 w-10 h-10 rounded-full bg-scrim hover:bg-surface-2 backdrop-blur-md text-ink flex items-center justify-center active:scale-95 transition-all border border-line z-20 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
-          >
-            <ArrowLeft size={18} strokeWidth={2.5} />
-          </Link>
-
-          {/* Overlaid round share button (top-right) */}
+    <div className="min-h-screen bg-bg text-ink font-sans pb-28 lg:pb-16">
+      <PageHeader
+        backHref="/"
+        overlay
+        actions={
           <button
             type="button"
             onClick={handleShare}
             aria-label="Share contest"
-            className="absolute top-3 right-3 w-10 h-10 rounded-full bg-scrim hover:bg-surface-2 backdrop-blur-md text-ink flex items-center justify-center active:scale-95 transition-all border border-line z-20 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-line/60 bg-bg/70 text-ink backdrop-blur-md transition-colors hover:bg-surface lg:border-line lg:bg-surface lg:backdrop-blur-none"
           >
-            <Share2 size={18} strokeWidth={2.2} />
+            <Share2 size={17} strokeWidth={2.2} />
           </button>
+        }
+      />
+
+      {shareToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-16 lg:top-20 left-1/2 -translate-x-1/2 z-[70] bg-surface-2 border border-accent text-ink text-xs font-semibold px-4 py-2 rounded-full shadow-xl flex items-center gap-2 animate-fade-in whitespace-nowrap"
+        >
+          <Check size={14} className="text-accent" strokeWidth={3} />
+          <span>{shareToast}</span>
         </div>
+      )}
 
-        {/* ── CONTENT OVERLAPPING THE COVER SLIGHTLY ── */}
-        <div className="relative -mt-5 z-10 px-5 pt-2 flex flex-col flex-1">
-          {/* Status pill: "Registration open" (brass) */}
-          <div className="flex items-center">
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-accent text-on-accent shadow-md">
-              <span className="w-1.5 h-1.5 rounded-full bg-on-accent animate-pulse" />
-              Registration open
-            </span>
-          </div>
+      {/* Dual-Mode Layout: Mobile single-column edge-to-edge cover → Desktop 12-col editorial showcase */}
+      <main className="mx-auto w-full lg:max-w-[1280px] lg:px-[var(--edge-pad)] lg:py-8">
+        <div className="grid grid-cols-1 lg:grid-cols-12 card-gap lg:gap-8 lg:items-start">
+          {/* ── LEFT: Hero Cover + Entries Gallery on Desktop ── */}
+          <div className="lg:col-span-6 space-y-6">
+            <div className="relative w-full h-56 sm:h-64 lg:h-auto lg:aspect-[16/10] bg-surface overflow-hidden lg:rounded-2xl lg:border lg:border-line">
+              <Image
+                src={coverUrl}
+                alt={contest.title}
+                fill
+                sizes="(max-width: 1024px) 100vw, 640px"
+                className="object-cover"
+                priority
+                unoptimized={shouldBeUnoptimized(coverUrl)}
+                referrerPolicy="no-referrer"
+              />
+              <div className="absolute inset-0 bg-gradient-to-b from-black/45 via-transparent to-bg lg:from-black/15 lg:to-black/40 pointer-events-none" />
+            </div>
 
-          {/* Contest Title (uppercase, bold, large) */}
-          <h1 className="text-2xl sm:text-3xl font-bold uppercase tracking-tight text-ink mt-3 leading-tight font-display">
-            {contest.title}
-          </h1>
-
-          {/* Description (max 2-3 lines, line-clamp-3) */}
-          <p className="text-muted text-xs sm:text-sm leading-relaxed mt-2 line-clamp-3 font-normal">
-            {contest.description || 'Open registration phase. Submit your best entry and compete in community-judged match-ups.'}
-          </p>
-
-          {/* ── THREE QUICK-FACT TILES IN A ROW ── */}
-          <QuickFacts
-            spotsLeft={spotsLeft}
-            daysLeft={daysLeft}
-            isDeadlinePassed={isDeadlinePassed}
-            prize={prize}
-          />
-
-          {/* ── QUICK RULES (exactly 3-5 one-line rules with small numbered brass circles) ── */}
-          <div className="mt-2 space-y-2.5">
-            <div className="space-y-2">
-              {quickRules.map((rule, idx) => (
-                <div key={idx} className="flex items-center gap-2.5 text-xs sm:text-sm text-ink">
-                  {/* Small numbered brass circle */}
-                  <span
-                    aria-hidden="true"
-                    className="w-5 h-5 rounded-full bg-accent text-on-accent font-bold text-xs flex items-center justify-center shrink-0 shadow-sm"
-                  >
-                    {idx + 1}
-                  </span>
-                  <span className="line-clamp-1 font-medium">{rule}</span>
+            {/* Desktop Entries Gallery under cover */}
+            {entriesCount > 0 && (
+              <section className="hidden lg:block space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-semibold uppercase tracking-wider text-muted">
+                    Current Entries ({entriesCount})
+                  </h2>
                 </div>
-              ))}
-            </div>
-
-            {/* Text button "Show full rules and conditions ›" opens bottom sheet */}
-            <div className="pt-1">
-              <button
-                ref={rulesTriggerRef}
-                type="button"
-                onClick={() => setIsRulesOpen(true)}
-                className="text-xs sm:text-sm text-accent hover:text-accent-soft font-semibold inline-flex items-center gap-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-md transition-colors group cursor-pointer"
-              >
-                <span>Show full rules and conditions</span>
-                <span className="text-base leading-none group-hover:translate-x-0.5 transition-transform">›</span>
-              </button>
-            </div>
+                <div className="grid grid-cols-4 card-gap">
+                  {participantPhotos.length > 0
+                    ? participantPhotos.slice(0, 8).map((entry, idx) => (
+                        <div
+                          key={entry.id}
+                          className="relative aspect-square rounded-xl overflow-hidden border border-line bg-surface group"
+                          title={entry.name}
+                        >
+                          <LazyImage
+                            src={entry.photo!}
+                            alt={entry.name}
+                            fill
+                            priority={idx < 4}
+                            sizes="150px"
+                            className="object-cover group-hover:scale-105 transition-transform duration-300"
+                          />
+                        </div>
+                      ))
+                    : participants.slice(0, 8).map((p, idx) => (
+                        <div
+                          key={p.id}
+                          className="aspect-square rounded-xl border border-line bg-surface flex items-center justify-center text-muted text-sm font-semibold"
+                        >
+                          #{idx + 1}
+                        </div>
+                      ))}
+                </div>
+              </section>
+            )}
           </div>
 
-          {/* ── ENTRIES STRIP (horizontal scroll of thumbnails ONLY when entries > 0) ── */}
-          {entriesCount > 0 && (
-            <div className="mt-6 pt-4 border-t border-line">
-              <div className="flex items-center justify-between mb-2.5">
-                <span className="text-xs font-bold uppercase tracking-wider text-muted">
-                  Current Entries ({entriesCount})
-                </span>
+          {/* ── RIGHT: Registration Panel (Sticky on Desktop) ── */}
+          <div className="lg:col-span-6 lg-sticky relative -mt-5 lg:mt-0 z-10 page-edge-pad lg:p-7 lg:rounded-2xl lg:bg-surface lg:border lg:border-line">
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-accent">
+              Registration open · {contest.categories?.name || 'Featured Contest'}
+            </p>
+
+            <h1 className="text-2xl sm:text-3xl lg:text-[34px] font-bold tracking-tight text-ink mt-2 leading-tight font-display">
+              {contest.title}
+            </h1>
+
+            <p className="text-muted text-sm leading-relaxed mt-2.5">
+              {contest.description ||
+                'Open registration phase. Submit your best entry and compete in community-judged match-ups.'}
+            </p>
+
+            <QuickFacts
+              spotsLeft={spotsLeft}
+              daysLeft={daysLeft}
+              isDeadlinePassed={isDeadlinePassed}
+            />
+
+            {/* Quick Rules */}
+            <div className="mt-2 space-y-2.5">
+              <div className="space-y-2.5">
+                {quickRules.map((rule, idx) => (
+                  <div key={idx} className="flex items-start gap-2.5 text-xs sm:text-sm text-ink/90">
+                    <span
+                      aria-hidden="true"
+                      className="w-5 h-5 rounded-full bg-accent/15 border border-accent/40 text-accent font-bold text-[11px] flex items-center justify-center shrink-0 mt-0.5 tabular-nums"
+                    >
+                      {idx + 1}
+                    </span>
+                    <span className="leading-snug">{rule}</span>
+                  </div>
+                ))}
               </div>
-              <div
-                className="flex gap-2.5 overflow-x-auto pb-2 scrollbar-none"
-                tabIndex={0}
-                aria-label="Contest entries thumbnails"
-              >
-                {participantPhotos.length > 0 ? (
-                  participantPhotos.map((entry, idx) => (
-                    <div
-                      key={entry.id}
-                      className="relative w-16 h-16 rounded-xl overflow-hidden shrink-0 border border-line bg-surface group"
-                      title={entry.name}
-                    >
-                      <LazyImage
-                        src={entry.photo!}
-                        alt={entry.name}
-                        fill
-                        priority={idx < 4}
-                        sizes="64px"
-                        className="object-cover group-hover:scale-105 transition-transform"
-                      />
-                    </div>
-                  ))
-                ) : (
-                  // If participants exist without photos, show avatar representations
-                  participants.map((p, idx) => (
-                    <div
-                      key={p.id}
-                      className="w-16 h-16 rounded-xl shrink-0 border border-line bg-surface flex flex-col items-center justify-center text-muted text-xs font-bold"
-                    >
-                      <span>#{idx + 1}</span>
-                    </div>
-                  ))
-                )}
+
+              <div className="pt-1">
+                <button
+                  ref={rulesTriggerRef}
+                  type="button"
+                  onClick={() => setIsRulesOpen(true)}
+                  className="text-xs sm:text-sm text-accent hover:text-accent-soft font-semibold inline-flex items-center gap-1 rounded-md transition-colors group cursor-pointer"
+                >
+                  <span>Show full rules and conditions</span>
+                  <span className="text-base leading-none group-hover:translate-x-0.5 transition-transform">›</span>
+                </button>
               </div>
             </div>
-          )}
-        </div>
 
-        {/* ── FULL RULES BOTTOM SHEET ── */}
-        <RulesSheet
-          isOpen={isRulesOpen}
-          onClose={handleCloseRules}
-          rulesSections={rulesSections}
-          contestTitle={contest.title}
-        />
+            {/* Desktop Inline Primary CTA */}
+            <div className="hidden lg:block mt-6 pt-5 border-t border-line">
+              {renderRegisterCta()}
+            </div>
 
-        {/* ── STICKY BOTTOM BAR WITH ONE PRIMARY BUTTON "Register entry" ── */}
-        {/* Stays visible under the sheet at z-[60] */}
-        <div className="fixed bottom-0 inset-x-0 mx-auto max-w-md p-4 bg-gradient-to-t from-bg via-bg/95 to-transparent z-[60] pointer-events-none">
-          <div className="pointer-events-auto flex flex-col items-center gap-1.5">
-            {isRegisterDisabled && registerDisabledReason && (
-              <span className="text-[11px] font-semibold text-danger flex items-center gap-1 bg-surface-2 border border-danger/30 px-2.5 py-0.5 rounded-full">
-                <AlertCircle size={12} />
-                {registerDisabledReason}
-              </span>
-            )}
-
-            {isRegisterDisabled ? (
-              <button
-                type="button"
-                disabled
-                className="w-full py-3.5 px-6 rounded-full font-bold text-sm sm:text-base bg-surface-2 text-faint cursor-not-allowed border border-line shadow-none text-center"
-              >
-                {registerButtonLabel}
-              </button>
-            ) : (
-              <Link
-                href={`/apply/${contest.id}`}
-                className="w-full py-3.5 px-6 rounded-full font-bold text-sm sm:text-base bg-accent-solid hover:bg-accent-hover text-white transition-all shadow-lg active:scale-[0.99] text-center focus:outline-none focus-visible:ring-2 focus-visible:ring-accent flex items-center justify-center tracking-wide"
-              >
-                {registerButtonLabel}
-              </Link>
+            {/* Mobile Entries Horizontal Strip */}
+            {entriesCount > 0 && (
+              <div className="mt-6 pt-4 border-t border-line lg:hidden">
+                <div className="flex items-center justify-between mb-2.5">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-muted">
+                    Current Entries ({entriesCount})
+                  </span>
+                </div>
+                <div
+                  className="flex gap-2.5 overflow-x-auto pb-2 scrollbar-none"
+                  tabIndex={0}
+                  aria-label="Contest entries thumbnails"
+                >
+                  {participantPhotos.length > 0
+                    ? participantPhotos.map((entry, idx) => (
+                        <div
+                          key={entry.id}
+                          className="relative w-16 h-16 rounded-xl overflow-hidden shrink-0 border border-line bg-surface"
+                          title={entry.name}
+                        >
+                          <LazyImage
+                            src={entry.photo!}
+                            alt={entry.name}
+                            fill
+                            priority={idx < 4}
+                            sizes="64px"
+                            className="object-cover"
+                          />
+                        </div>
+                      ))
+                    : participants.map((p, idx) => (
+                        <div
+                          key={p.id}
+                          className="w-16 h-16 rounded-xl shrink-0 border border-line bg-surface flex items-center justify-center text-muted text-xs font-bold"
+                        >
+                          #{idx + 1}
+                        </div>
+                      ))}
+                </div>
+              </div>
             )}
           </div>
         </div>
       </main>
+
+      <RulesSheet
+        isOpen={isRulesOpen}
+        onClose={handleCloseRules}
+        rulesSections={rulesSections}
+        contestTitle={contest.title}
+      />
+
+      {/* Mobile-only Sticky Bottom CTA */}
+      <div className="fixed bottom-0 inset-x-0 p-4 pb-safe bg-gradient-to-t from-bg via-bg/95 to-transparent z-[60] pointer-events-none lg:hidden">
+        <div className="pointer-events-auto mx-auto max-w-lg">
+          {renderRegisterCta()}
+        </div>
+      </div>
     </div>
   );
 }

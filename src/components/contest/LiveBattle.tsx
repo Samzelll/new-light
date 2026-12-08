@@ -94,8 +94,12 @@ export function LiveBattle({ contestId, participants, userTrustScore }: LiveBatt
   const p1Name = p1.submission_data?.name || p1.profiles?.display_name || p1.profiles?.username || 'Competitor 1';
   const p2Name = p2.submission_data?.name || p2.profiles?.display_name || p2.profiles?.username || 'Competitor 2';
 
-  const p1Photo = getPublicUrl('submissions', p1.submission_data?.photos?.[0] || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=600');
-  const p2Photo = getPublicUrl('submissions', p2.submission_data?.photos?.[0] || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=600');
+  const p1Photo = p1.submission_data?.photos?.[0]
+    ? getPublicUrl('submissions', p1.submission_data.photos[0])
+    : '/img/contests/tennis_court.jpg';
+  const p2Photo = p2.submission_data?.photos?.[0]
+    ? getPublicUrl('submissions', p2.submission_data.photos[0])
+    : '/img/contests/design_ideas.jpg';
 
   const p1Desc = p1.submission_data?.description;
   const p2Desc = p2.submission_data?.description;
@@ -104,7 +108,7 @@ export function LiveBattle({ contestId, participants, userTrustScore }: LiveBatt
   const p2Percent = getPercent(p2.id);
 
   return (
-    <div className="space-y-8 relative font-sans">
+    <div className="space-y-6 relative font-sans">
       {voteToast && (
         <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-surface-2 border border-accent text-accent text-xs font-bold shadow-2xl animate-fade-in pointer-events-none">
           {voteToast}
@@ -141,11 +145,11 @@ export function LiveBattle({ contestId, participants, userTrustScore }: LiveBatt
         </div>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-8 items-stretch">
+      <div className="grid grid-cols-1 md:grid-cols-2 card-gap items-stretch">
         {/* Challenger 1 */}
         <div 
-          className={`rounded-2xl bg-surface border p-6 flex flex-col items-center justify-between text-center relative transition-all duration-300 origin-center ${
-            votedId === p1.id ? 'scale-[0.88] border-side-a ring-2 ring-side-a/50 shadow-lg shadow-side-a/20 z-10' : 'border-line'
+          className={`rounded-2xl bg-surface border p-5 sm:p-6 flex flex-col items-center justify-between text-center relative transition-all duration-300 origin-center ${
+            votedId === p1.id ? 'scale-[0.98] border-side-a ring-2 ring-side-a/50 shadow-lg shadow-side-a/20 z-10' : 'border-line'
           }`}
         >
           <div className="w-full flex flex-col items-center">
@@ -158,12 +162,9 @@ export function LiveBattle({ contestId, participants, userTrustScore }: LiveBatt
               {votedId === p1.id && (
                 <span className="absolute bottom-3 left-3 text-[10px] font-bold bg-side-a text-on-accent px-2.5 py-1 rounded-md uppercase tracking-wider shadow flex items-center gap-1 backdrop-blur-xs">
                   <span>✓ Selected</span>
-                  <span className="border-l border-on-accent/30 pl-1">{formatPercentage(p1Percent)}</span>
+                  <span className="border-l border-on-accent/30 pl-1 tabular-nums">{formatPercentage(p1Percent)}</span>
                 </span>
               )}
-              <span className="absolute top-3 right-3 text-[10px] bg-scrim text-ink px-2 py-0.5 rounded-full backdrop-blur-sm opacity-0 group-hover:opacity-100 transition-opacity border border-line">
-                🔍 View Photo
-              </span>
             </div>
 
             <h3 className="text-xl font-bold text-ink mb-2 font-display">{p1Name}</h3>
@@ -175,7 +176,7 @@ export function LiveBattle({ contestId, participants, userTrustScore }: LiveBatt
             )}
 
             <div className="my-2">
-              <span className={`text-3xl font-bold tracking-tight font-display ${votedId === p1.id ? 'text-side-a' : 'text-ink'}`}>
+              <span className={`text-3xl font-bold tracking-tight font-display tabular-nums ${votedId === p1.id ? 'text-side-a' : 'text-ink'}`}>
                 {formatPercentage(p1Percent)}
               </span>
               <span className="block text-[10px] uppercase font-bold text-muted mt-0.5">Current Votes</span>
@@ -199,8 +200,8 @@ export function LiveBattle({ contestId, participants, userTrustScore }: LiveBatt
 
         {/* Challenger 2 */}
         <div 
-          className={`rounded-2xl bg-surface border p-6 flex flex-col items-center justify-between text-center relative transition-all duration-300 origin-center ${
-            votedId === p2.id ? 'scale-[0.88] border-side-b ring-2 ring-side-b/50 shadow-lg shadow-side-b/20 z-10' : 'border-line'
+          className={`rounded-2xl bg-surface border p-5 sm:p-6 flex flex-col items-center justify-between text-center relative transition-all duration-300 origin-center ${
+            votedId === p2.id ? 'scale-[0.98] border-side-b ring-2 ring-side-b/50 shadow-lg shadow-side-b/20 z-10' : 'border-line'
           }`}
         >
           <div className="w-full flex flex-col items-center">
@@ -213,12 +214,9 @@ export function LiveBattle({ contestId, participants, userTrustScore }: LiveBatt
               {votedId === p2.id && (
                 <span className="absolute bottom-3 right-3 text-[10px] font-bold bg-side-b text-on-side-b px-2.5 py-1 rounded-md uppercase tracking-wider shadow flex items-center gap-1 backdrop-blur-xs">
                   <span>✓ Selected</span>
-                  <span className="border-l border-on-side-b/30 pl-1">{formatPercentage(p2Percent)}</span>
+                  <span className="border-l border-on-side-b/30 pl-1 tabular-nums">{formatPercentage(p2Percent)}</span>
                 </span>
               )}
-              <span className="absolute top-3 left-3 text-[10px] bg-scrim text-ink px-2 py-0.5 rounded-full backdrop-blur-sm opacity-0 group-hover:opacity-100 transition-opacity border border-line">
-                🔍 View Photo
-              </span>
             </div>
 
             <h3 className="text-xl font-bold text-ink mb-2 font-display">{p2Name}</h3>
@@ -230,7 +228,7 @@ export function LiveBattle({ contestId, participants, userTrustScore }: LiveBatt
             )}
 
             <div className="my-2">
-              <span className={`text-3xl font-bold tracking-tight font-display ${votedId === p2.id ? 'text-side-b' : 'text-ink'}`}>
+              <span className={`text-3xl font-bold tracking-tight font-display tabular-nums ${votedId === p2.id ? 'text-side-b' : 'text-ink'}`}>
                 {formatPercentage(p2Percent)}
               </span>
               <span className="block text-[10px] uppercase font-bold text-muted mt-0.5">Current Votes</span>
@@ -254,15 +252,17 @@ export function LiveBattle({ contestId, participants, userTrustScore }: LiveBatt
       </div>
 
       {/* Mid Split Percentage Indicator */}
-      <div className="rounded-2xl bg-surface border border-line p-3.5 text-ink">
-        <div className="flex justify-between items-center text-xs font-bold tracking-wide">
-          <span className={`flex items-center gap-1.5 ${votedId === p1.id ? 'text-side-a' : 'text-muted'}`}>
-            <span className={`w-2 h-2 rounded-full ${votedId === p1.id ? 'bg-side-a' : 'bg-line-strong'}`}></span>
+      <div className="rounded-2xl bg-surface border border-line p-3.5 text-ink space-y-2">
+        <div className="w-full h-2 rounded-full bg-surface-2 overflow-hidden flex">
+          <div className="h-full bg-side-a transition-all duration-500" style={{ width: `${p1Percent}%` }} />
+          <div className="h-full bg-side-b transition-all duration-500" style={{ width: `${p2Percent}%` }} />
+        </div>
+        <div className="flex justify-between items-center text-xs font-bold tracking-wide tabular-nums">
+          <span className={votedId === p1.id ? 'text-side-a' : 'text-muted'}>
             {p1Name} · {formatPercentage(p1Percent)}
           </span>
-          <span className={`flex items-center gap-1.5 ${votedId === p2.id ? 'text-side-b' : 'text-muted'}`}>
+          <span className={votedId === p2.id ? 'text-side-b' : 'text-muted'}>
             {formatPercentage(p2Percent)} · {p2Name}
-            <span className={`w-2 h-2 rounded-full ${votedId === p2.id ? 'bg-side-b' : 'bg-line-strong'}`}></span>
           </span>
         </div>
       </div>

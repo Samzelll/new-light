@@ -1,26 +1,20 @@
 "use client";
 
-import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import Image from 'next/image';
 import { resolveImageUrl, shouldBeUnoptimized } from '@/services/storageService';
-import { photoLoader, FEED_SIZES } from '@/perf/imageUrls';
 import { HAPTIC, haptic } from '@/perf/haptics';
-import { SwipeablePhotoGallery } from '@/components/common/SwipeablePhotoGallery';
 import {
   X,
   Camera,
   Send,
   Share2,
-  Globe,
-  Award,
-  ShieldCheck,
-  Check,
   ExternalLink,
-  ChevronLeft,
-  ChevronRight,
-  Maximize2,
+  Check,
   ZoomIn,
   ZoomOut,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 
 export interface PhotoLightboxProps {
@@ -33,6 +27,7 @@ export interface PhotoLightboxProps {
   authorAvatar?: string;
   authorBio?: string;
   category?: string;
+  tags?: string[];
   sponsorName?: string;
   sponsorTier?: string;
   prizePool?: string;
@@ -57,12 +52,9 @@ export function PhotoLightbox({
   authorAvatar,
   authorBio,
   category,
-  sponsorName,
-  sponsorTier,
-  prizePool,
+  tags,
   socialLinks,
   isSelected,
-  percentage,
   onVote,
 }: PhotoLightboxProps) {
   // Normalize photos list
@@ -71,376 +63,436 @@ export function PhotoLightbox({
     return list.map((p) => resolveImageUrl(p, 'submissions'));
   }, [photos, photoUrl]);
 
+  const hasMultiple = allPhotos.length > 1;
+
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [zoomLevel, setZoomLevel] = useState<1 | 1.5 | 2.5>(1);
+  const [dragOffset, setDragOffset] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+
+  const touchStartXRef = useRef<number | null>(null);
+  const touchStartYRef = useRef<number | null>(null);
+  const isHorizontalRef = useRef<boolean | null>(null);
+
+  // Reset gallery state whenever opened or photo set changes
+  useEffect(() => {
+    if (isOpen) {
+      setActiveIndex(0);
+      setZoomLevel(1);
+      setDragOffset(0);
+      setIsDragging(false);
+    }
+  }, [isOpen, photoUrl, photos]);
+
+  // Lock background page scroll while full-resolution viewer is active
+  useEffect(() => {
+    if (!isOpen || typeof document === 'undefined') return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isOpen]);
+
   const resolvedAuthorAvatar = useMemo(() => {
     return authorAvatar ? resolveImageUrl(authorAvatar, 'avatars') : null;
   }, [authorAvatar]);
 
-  const [activeIndex, setActiveIndex] = useState(0);
-  const [isFullscreenModal, setIsFullscreenModal] = useState(false);
-  const [zoomLevel, setZoomLevel] = useState<1 | 1.5 | 2.5>(1);
-
-  const touchStartXRef = useRef<number | null>(null);
-  const thumbnailScrollRef = useRef<HTMLDivElement>(null);
-
-  // Reset active photo when new photos load
-  useEffect(() => {
-    if (photoUrl && allPhotos.length > 0) {
-      const initialIdx = allPhotos.indexOf(photoUrl);
-      setActiveIndex(initialIdx >= 0 ? initialIdx : 0);
-    } else {
-      setActiveIndex(0);
+  // Derive clean display tags from explicit tags or category parts
+  const displayTags = useMemo(() => {
+    if (tags && tags.length > 0) {
+      return tags.map((t) => t.replace(/^#/, '').trim()).filter(Boolean);
     }
-    setZoomLevel(1);
-  }, [photoUrl, allPhotos]);
+    if (category) {
+      return category
+        .split('·')
+        .map((part) => part.trim())
+        .filter(Boolean);
+    }
+    return [];
+  }, [tags, category]);
 
-  // Keyboard navigation (ArrowLeft, ArrowRight, Escape)
+  const goToPrev = useCallback(() => {
+    setActiveIndex((prev) => {
+      haptic(HAPTIC.vote);
+      return prev > 0 ? prev - 1 : allPhotos.length - 1;
+    });
+    setZoomLevel(1);
+  }, [allPhotos.length]);
+
+  const goToNext = useCallback(() => {
+    setActiveIndex((prev) => {
+      haptic(HAPTIC.vote);
+      return prev < allPhotos.length - 1 ? prev + 1 : 0;
+    });
+    setZoomLevel(1);
+  }, [allPhotos.length]);
+
+  const cycleZoom = useCallback(() => {
+    setZoomLevel((z) => (z === 1 ? 1.5 : z === 1.5 ? 2.5 : 1));
+  }, []);
+
+  // Keyboard navigation & Escape close
   useEffect(() => {
     if (!isOpen) return;
-
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        if (isFullscreenModal) {
-          setIsFullscreenModal(false);
-          setZoomLevel(1);
-        } else {
-          onClose();
-        }
-      } else if (e.key === 'ArrowLeft') {
+        onClose();
+      } else if (e.key === 'ArrowLeft' && hasMultiple) {
         e.preventDefault();
-        setActiveIndex((prev) => (prev > 0 ? prev - 1 : allPhotos.length - 1));
-      } else if (e.key === 'ArrowRight') {
+        goToPrev();
+      } else if (e.key === 'ArrowRight' && hasMultiple) {
         e.preventDefault();
-        setActiveIndex((prev) => (prev < allPhotos.length - 1 ? prev + 1 : 0));
+        goToNext();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, isFullscreenModal, onClose, allPhotos.length]);
+  }, [isOpen, onClose, hasMultiple, goToPrev, goToNext]);
 
-  // Scroll active thumbnail into view
-  useEffect(() => {
-    if (!thumbnailScrollRef.current) return;
-    const activeThumb = thumbnailScrollRef.current.children[activeIndex] as HTMLElement | undefined;
-    if (activeThumb) {
-      activeThumb.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
-    }
-  }, [activeIndex]);
-
-  const goToPrev = useCallback(() => {
-    setActiveIndex((prev) => (prev > 0 ? prev - 1 : allPhotos.length - 1));
-  }, [allPhotos.length]);
-
-  const goToNext = useCallback(() => {
-    setActiveIndex((prev) => (prev < allPhotos.length - 1 ? prev + 1 : 0));
-  }, [allPhotos.length]);
-
-  // Touch swipe handling
+  // Touch swipe handlers for multi-photo sets at 1x
   const handleTouchStart = (e: React.TouchEvent) => {
+    if (!hasMultiple || zoomLevel > 1) return;
     touchStartXRef.current = e.touches[0].clientX;
+    touchStartYRef.current = e.touches[0].clientY;
+    isHorizontalRef.current = null;
+    setIsDragging(true);
   };
 
-  const handleTouchEnd = (e: React.TouchEvent) => {
-    if (touchStartXRef.current === null) return;
-    const deltaX = touchStartXRef.current - e.changedTouches[0].clientX;
-    touchStartXRef.current = null;
-    if (deltaX > 45) {
-      goToNext();
-    } else if (deltaX < -45) {
-      goToPrev();
+  const handleTouchMove = (e: React.TouchEvent) => {
+    if (
+      !hasMultiple ||
+      zoomLevel > 1 ||
+      touchStartXRef.current === null ||
+      touchStartYRef.current === null
+    ) {
+      return;
     }
+    const diffX = e.touches[0].clientX - touchStartXRef.current;
+    const diffY = e.touches[0].clientY - touchStartYRef.current;
+
+    if (isHorizontalRef.current === null && (Math.abs(diffX) > 8 || Math.abs(diffY) > 8)) {
+      isHorizontalRef.current = Math.abs(diffX) > Math.abs(diffY);
+    }
+    if (isHorizontalRef.current) {
+      setDragOffset(diffX * 0.4);
+    }
+  };
+
+  const handleTouchEnd = () => {
+    if (!hasMultiple || zoomLevel > 1) return;
+    setIsDragging(false);
+    if (isHorizontalRef.current && Math.abs(dragOffset) > 40) {
+      if (dragOffset > 40) goToPrev();
+      else if (dragOffset < -40) goToNext();
+    }
+    setDragOffset(0);
+    touchStartXRef.current = null;
+    touchStartYRef.current = null;
+    isHorizontalRef.current = null;
   };
 
   if (!isOpen || allPhotos.length === 0) return null;
 
-  const currentPhoto = allPhotos[activeIndex] || photoUrl;
+  const currentPhoto = allPhotos[activeIndex] || allPhotos[0];
 
   // Resolved social links
   const resolvedSocials = {
-    instagram: socialLinks?.instagram || (author ? `https://instagram.com/${author.replace('@', '')}` : undefined),
-    telegram: socialLinks?.telegram || (author ? `https://t.me/${author.replace('@', '')}` : undefined),
-    twitter: socialLinks?.twitter || (author ? `https://x.com/${author.replace('@', '')}` : undefined),
-    portfolio: socialLinks?.portfolio || (author ? `https://${author.replace('@', '')}.design` : undefined),
+    instagram:
+      socialLinks?.instagram ||
+      (author ? `https://instagram.com/${author.replace('@', '')}` : undefined),
+    telegram:
+      socialLinks?.telegram ||
+      (author ? `https://t.me/${author.replace('@', '')}` : undefined),
+    twitter:
+      socialLinks?.twitter ||
+      (author ? `https://x.com/${author.replace('@', '')}` : undefined),
+    portfolio:
+      socialLinks?.portfolio ||
+      (author ? `https://${author.replace('@', '')}.design` : undefined),
   };
 
-  return (
-    <>
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={`Submission details: ${title}`}
-        className="fixed inset-0 z-50 bg-scrim backdrop-blur-2xl flex flex-col overflow-y-auto animate-fade-in select-none text-ink font-sans"
-      >
-        {/* ── Ultra-Clean Pro Header Bar ── */}
-        <header className="sticky top-0 z-30 w-full bg-surface-2/90 backdrop-blur-xl border-b border-line px-4 sm:px-6 py-2.5 flex items-center justify-between">
-          <div className="flex items-center gap-3 min-w-0 pr-4">
-            {category && (
-              <span className="px-2 py-0.5 rounded-full bg-surface text-muted border border-line text-[10px] font-bold uppercase tracking-wider shrink-0">
-                {category}
-              </span>
-            )}
-            <h2 className="text-sm sm:text-base font-bold text-ink truncate drop-shadow font-display">
-              {title}
-            </h2>
-            {author && (
-              <span className="text-xs text-muted hidden sm:inline truncate">
-                by {author}
-              </span>
-            )}
-          </div>
+  const hasSocials = Object.values(resolvedSocials).some(Boolean);
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            {/* Minimal Fullscreen / Zoom Trigger */}
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Submission details: ${title}`}
+      className="fixed inset-0 z-[100] bg-[#0d0c0b]/96 backdrop-blur-xl flex flex-col md:flex-row w-full h-dvh overflow-y-auto md:overflow-hidden animate-fade-in font-sans text-ink select-none"
+    >
+      {/* ═══════════════════════════════════════════════════════════════════ */}
+      {/* LEFT STAGE: DIRECT FULL-RESOLUTION UNCROPPED PHOTO VIEWER           */}
+      {/* ═══════════════════════════════════════════════════════════════════ */}
+      <div
+        className="relative w-full md:flex-1 min-w-0 min-h-[58dvh] max-h-[70dvh] md:min-h-0 md:max-h-none md:h-full bg-[#0d0c0b] flex items-center justify-center overflow-hidden shrink-0"
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+      >
+        {/* Top-Right Floating Controls on Photo Stage (Zoom always; Close also visible on mobile) */}
+        <div className="absolute top-3 right-3 sm:top-4 sm:right-4 z-30 flex items-center gap-2">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              cycleZoom();
+            }}
+            title="Zoom"
+            aria-label={`Zoom ${zoomLevel}x`}
+            className="h-9 px-3 rounded-full bg-[#131110]/72 hover:bg-surface-2 text-xs font-semibold text-ink flex items-center gap-1.5 backdrop-blur-md border border-white/12 hover:border-line-strong transition-colors cursor-pointer tabular-nums"
+          >
+            {zoomLevel === 1 ? <ZoomIn size={14} /> : <ZoomOut size={14} />}
+            <span>{zoomLevel}x</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close"
+            className="md:hidden w-9 h-9 rounded-full bg-[#131110]/72 hover:bg-surface-2 text-ink flex items-center justify-center backdrop-blur-md border border-white/12 transition-transform active:scale-90 cursor-pointer"
+          >
+            <X size={16} />
+          </button>
+        </div>
+
+        {/* Multi-Photo Prev / Next Arrows */}
+        {hasMultiple && zoomLevel === 1 && (
+          <>
             <button
               type="button"
-              onClick={() => {
-                setIsFullscreenModal(true);
-                setZoomLevel(1);
+              onClick={(e) => {
+                e.stopPropagation();
+                goToPrev();
               }}
-              title="View fullscreen"
-              className="w-8 h-8 rounded-full bg-surface hover:bg-surface-2 text-muted hover:text-ink flex items-center justify-center transition-colors border border-line"
+              aria-label="Previous photo"
+              className="hidden sm:flex absolute left-4 top-1/2 -translate-y-1/2 z-30 w-10 h-10 rounded-full bg-[#131110]/70 hover:bg-surface-2 text-ink items-center justify-center backdrop-blur-md border border-white/12 hover:border-line-strong shadow-xl transition-transform active:scale-95 cursor-pointer"
             >
-              <Maximize2 size={15} />
+              <ChevronLeft size={20} strokeWidth={2.4} />
             </button>
 
-            {/* Close Button */}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                goToNext();
+              }}
+              aria-label="Next photo"
+              className="hidden sm:flex absolute right-4 top-1/2 -translate-y-1/2 z-30 w-10 h-10 rounded-full bg-[#131110]/70 hover:bg-surface-2 text-ink items-center justify-center backdrop-blur-md border border-white/12 hover:border-line-strong shadow-xl transition-transform active:scale-95 cursor-pointer"
+            >
+              <ChevronRight size={20} strokeWidth={2.4} />
+            </button>
+          </>
+        )}
+
+        {/* Full-Resolution Uncropped Photo Canvas */}
+        <div
+          className={`w-full h-full flex items-center justify-center p-3 sm:p-5 md:p-8 lg:p-10 ${
+            zoomLevel > 1 ? 'overflow-auto cursor-zoom-out' : 'cursor-zoom-in'
+          }`}
+          onClick={cycleZoom}
+        >
+          <div
+            className="relative w-full h-full flex items-center justify-center"
+            style={{
+              transform: `translateX(${dragOffset}px) scale(${zoomLevel})`,
+              transition: isDragging ? 'none' : 'transform 0.24s cubic-bezier(0.2, 0.9, 0.3, 1)',
+            }}
+          >
+            <Image
+              key={currentPhoto}
+              src={currentPhoto}
+              alt={title}
+              fill
+              priority
+              unoptimized={shouldBeUnoptimized(currentPhoto)}
+              sizes="(max-width: 767px) 100vw, 75vw"
+              className="object-contain"
+              referrerPolicy="no-referrer"
+            />
+          </div>
+        </div>
+
+        {/* Multi-Photo Counter & Dots */}
+        {hasMultiple && (
+          <div className="absolute bottom-3.5 inset-x-0 z-30 flex flex-col items-center gap-1.5 pointer-events-none">
+            <div className="px-3 py-1 rounded-full bg-[#131110]/75 border border-white/12 backdrop-blur-md text-[11px] font-semibold tabular-nums text-ink/90">
+              {activeIndex + 1} / {allPhotos.length}
+            </div>
+            <div className="flex items-center gap-1.5">
+              {allPhotos.map((_, idx) => (
+                <span
+                  key={idx}
+                  className={`h-1.5 rounded-full transition-all duration-200 ${
+                    idx === activeIndex ? 'w-5 bg-accent' : 'w-1.5 bg-white/30'
+                  }`}
+                />
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* ═══════════════════════════════════════════════════════════════════ */}
+      {/* RIGHT SIDEBAR: AUTHOR HEADER ABOVE HASHTAGS + ENTRY DETAILS & VOTE  */}
+      {/* ═══════════════════════════════════════════════════════════════════ */}
+      <aside className="w-full md:w-[340px] lg:w-[376px] xl:w-[400px] shrink-0 md:h-full bg-surface border-t md:border-t-0 md:border-l border-line flex flex-col justify-between md:overflow-y-auto select-text">
+        <div className="p-5 sm:p-6 space-y-5">
+          {/* 1. Author Identity at the Very Top (Above Hashtags) + Desktop Close Button */}
+          <div className="flex items-start justify-between gap-3 pb-4 border-b border-line/80">
+            <div className="flex items-center gap-3 min-w-0">
+              {resolvedAuthorAvatar ? (
+                <div className="relative w-10 h-10 rounded-full overflow-hidden ring-2 ring-accent/70 shrink-0 bg-surface-2">
+                  <Image
+                    src={resolvedAuthorAvatar}
+                    alt={author || title}
+                    fill
+                    unoptimized={shouldBeUnoptimized(resolvedAuthorAvatar)}
+                    className="object-cover"
+                    referrerPolicy="no-referrer"
+                  />
+                </div>
+              ) : (
+                <div className="w-10 h-10 rounded-full bg-surface-2 border border-line-strong flex items-center justify-center text-sm font-bold text-ink font-display shrink-0">
+                  {author
+                    ? author.replace('@', '').charAt(0).toUpperCase()
+                    : title.charAt(0).toUpperCase()}
+                </div>
+              )}
+
+              <div className="min-w-0">
+                <h2 className="font-display text-base sm:text-[17px] font-bold text-ink truncate leading-snug">
+                  {title}
+                </h2>
+                {author && (
+                  <p className="text-xs text-muted truncate mt-0.5">{author}</p>
+                )}
+              </div>
+            </div>
+
             <button
               type="button"
               onClick={onClose}
               aria-label="Close"
-              className="w-8 h-8 rounded-full bg-surface hover:bg-surface-2 text-muted hover:text-ink flex items-center justify-center transition-colors border border-line"
+              className="hidden md:flex w-8 h-8 rounded-full bg-surface-2 hover:bg-line/80 border border-line text-muted hover:text-ink items-center justify-center transition-colors shrink-0 cursor-pointer"
             >
-              <X size={17} />
+              <X size={16} />
             </button>
           </div>
-        </header>
 
-        {/* ── Main Layout: Dynamic Photo Stage + Clean Creator Column ── */}
-        <main className="flex-1 w-full max-w-7xl mx-auto px-3 sm:px-6 py-3 sm:py-5 flex flex-col justify-center">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-8 items-center">
-            
-            {/* ══════════════════════════════════════════════════════════ */}
-            {/* PHOTO STAGE: immersive crop with no wasted frame space     */}
-            {/* ══════════════════════════════════════════════════════════ */}
-            <div className="lg:col-span-8 flex flex-col items-center justify-center">
-              <SwipeablePhotoGallery
-                photos={allPhotos}
-                title={title}
-                author={author}
-                cornerAccent={isSelected ? 'emerald' : 'none'}
-              />
-            </div>
-
-            {/* ══════════════════════════════════════════════════════════ */}
-            {/* RIGHT COLUMN: Creator, Bio, Socials & Voting Action        */}
-            {/* ══════════════════════════════════════════════════════════ */}
-            <div className="lg:col-span-4 flex flex-col space-y-3.5">
-              
-              {/* Creator Card */}
-              {author && (
-                <div className="bg-surface border border-line rounded-2xl p-4 flex items-center gap-3 shadow-lg">
-                  <div className="relative w-11 h-11 rounded-full overflow-hidden bg-surface-2 border border-line shrink-0 ring-1 ring-accent/30">
-                    {resolvedAuthorAvatar ? (
-                      <Image
-                        src={resolvedAuthorAvatar}
-                        alt={author}
-                        fill
-                        unoptimized={shouldBeUnoptimized(resolvedAuthorAvatar)}
-                        className="object-cover"
-                        referrerPolicy="no-referrer"
-                      />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center font-bold text-sm text-ink bg-surface-2">
-                        {author.replace('@', '')[0]?.toUpperCase() || 'A'}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-sm font-bold text-ink truncate font-display">
-                        {author.replace('@', '')}
-                      </span>
-                      <ShieldCheck size={14} className="text-accent shrink-0" />
-                    </div>
-                    <p className="text-xs text-muted truncate">
-                      {author}
-                    </p>
-                  </div>
-                </div>
-              )}
-
-              {/* Description & Work Details */}
-              <div className="bg-surface border border-line rounded-2xl p-4 space-y-2.5 shadow-lg">
-                <h3 className="text-base font-bold text-ink leading-tight font-display">
-                  {title}
-                </h3>
-
-                <p className="text-xs sm:text-sm text-muted leading-relaxed">
-                  {authorBio ||
-                    `Featured contest entry for this round. Evaluate composition, depth, and technical execution.`}
-                </p>
-
-                {/* Compact Social Channels */}
-                <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-line">
-                  {resolvedSocials.instagram && (
-                    <a
-                      href={resolvedSocials.instagram}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface-2 hover:bg-surface text-ink text-xs transition-colors border border-line"
-                    >
-                      <Camera size={12} className="text-accent" />
-                      <span>Instagram</span>
-                    </a>
-                  )}
-
-                  {resolvedSocials.telegram && (
-                    <a
-                      href={resolvedSocials.telegram}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface-2 hover:bg-surface text-ink text-xs transition-colors border border-line"
-                    >
-                      <Send size={12} className="text-accent" />
-                      <span>Telegram</span>
-                    </a>
-                  )}
-
-                  {resolvedSocials.twitter && (
-                    <a
-                      href={resolvedSocials.twitter}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface-2 hover:bg-surface text-ink text-xs transition-colors border border-line"
-                    >
-                      <Share2 size={12} className="text-accent" />
-                      <span>X</span>
-                    </a>
-                  )}
-
-                  {resolvedSocials.portfolio && (
-                    <a
-                      href={resolvedSocials.portfolio}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface-2 hover:bg-surface text-ink text-xs transition-colors border border-line"
-                    >
-                      <Globe size={12} className="text-accent" />
-                      <span>Portfolio</span>
-                    </a>
-                  )}
-                </div>
-              </div>
-
-              {/* Sponsor Row (Minimal & Neat) */}
-              {(sponsorName || prizePool) && (
-                <div className="bg-surface border border-line rounded-2xl px-4 py-3 flex items-center gap-2.5 shadow-lg text-xs text-muted">
-                  <Award size={16} className="text-accent shrink-0" />
-                  <div className="min-w-0">
-                    <span className="font-semibold text-ink truncate block">
-                      {sponsorName || 'Contest Sponsor'}
-                    </span>
-                    {prizePool && (
-                      <span className="text-[11px] text-accent-soft block">
-                        Prize pool: {prizePool}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* Action: Vote Button */}
-              {onVote && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    haptic(isSelected ? HAPTIC.unvote : HAPTIC.vote);
-                    onVote();
-                    onClose();
-                  }}
-                  className={`w-full py-3.5 px-4 rounded-xl font-bold text-xs uppercase tracking-wider transition-all active:scale-[0.98] shadow-lg flex items-center justify-center gap-2 cursor-pointer ${
-                    isSelected
-                      ? 'bg-surface-2 hover:bg-surface text-danger border border-danger/40'
-                      : 'bg-accent-solid hover:bg-accent-hover text-white shadow-lg'
-                  }`}
+          {/* 2. Hashtags Directly Under Author Header */}
+          {displayTags.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {displayTags.map((tag) => (
+                <span
+                  key={tag}
+                  className="px-2.5 py-1 rounded-md bg-surface-2 text-[11px] font-medium text-muted border border-line"
                 >
-                  {isSelected ? (
-                    <>
-                      <X size={16} strokeWidth={2.5} className="text-danger" />
-                      <span>Cancel vote for this entry</span>
-                    </>
-                  ) : (
-                    <span>Vote for this entry</span>
-                  )}
-                </button>
-              )}
+                  #{tag}
+                </span>
+              ))}
             </div>
+          )}
 
-          </div>
-        </main>
-      </div>
-
-      {/* ── Immersive Fullscreen Zoom Mode ── */}
-      {isFullscreenModal && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-60 bg-scrim flex flex-col justify-between animate-fade-in select-none text-ink overflow-hidden"
-        >
-          {/* Top Bar */}
-          <div className="absolute top-0 left-0 right-0 z-30 flex items-center justify-between p-4 bg-gradient-to-b from-black/80 to-transparent">
-            <span className="text-xs font-semibold text-muted truncate max-w-[60vw]">
-              {title} {allPhotos.length > 1 && `(${activeIndex + 1} / ${allPhotos.length})`}
-            </span>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setZoomLevel((z) => (z === 1 ? 1.5 : z === 1.5 ? 2.5 : 1))}
-                className="px-2.5 py-1 rounded-full bg-surface-2 hover:bg-surface text-xs font-semibold text-ink flex items-center gap-1 transition-colors border border-line"
-              >
-                {zoomLevel === 1 ? <ZoomIn size={13} /> : <ZoomOut size={13} />}
-                <span>{zoomLevel}x</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setIsFullscreenModal(false);
-                  setZoomLevel(1);
-                }}
-                className="w-8 h-8 rounded-full bg-surface-2 hover:bg-surface text-ink flex items-center justify-center transition-transform active:scale-90 border border-line"
-              >
-                <X size={16} />
-              </button>
-            </div>
+          {/* 3. About Entry & Creator */}
+          <div>
+            <h3 className="text-xs font-bold text-muted mb-1.5">
+              About entry &amp; creator
+            </h3>
+            <p className="text-xs sm:text-[13px] text-ink/90 leading-relaxed">
+              {authorBio ||
+                'Featured contest entry for this group round. Evaluate composition, depth, and visual craft.'}
+            </p>
           </div>
 
-          {/* Fullscreen Stage with click-to-zoom */}
-          <div
-            className="flex-1 w-full h-full flex items-center justify-center overflow-auto p-2 cursor-zoom-out"
-            onClick={() => setZoomLevel((z) => (z === 1 ? 1.5 : z === 1.5 ? 2.5 : 1))}
-          >
-            <div
-              className="relative w-full h-full max-w-7xl max-h-screen transition-transform duration-200 flex items-center justify-center"
-              style={{ transform: `scale(${zoomLevel})` }}
-            >
-              <Image
-                src={currentPhoto}
-                alt={title}
-                fill
-                priority
-                unoptimized={shouldBeUnoptimized(currentPhoto)}
-                referrerPolicy="no-referrer"
-                className="object-contain"
-                sizes="100vw"
-              />
+          {/* 4. Contacts & Portfolio Links */}
+          {hasSocials && (
+            <div className="space-y-2 pt-0.5">
+              <h3 className="text-xs font-bold text-muted">Contacts &amp; portfolio</h3>
+              <div className="flex flex-wrap gap-2 text-xs">
+                {resolvedSocials.instagram && (
+                  <a
+                    href={resolvedSocials.instagram}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-2.5 py-1.5 rounded-lg bg-surface-2 hover:bg-line text-ink border border-line transition-colors flex items-center gap-1.5"
+                  >
+                    <Camera size={12} className="text-accent" />
+                    <span>Instagram</span>
+                  </a>
+                )}
+                {resolvedSocials.telegram && (
+                  <a
+                    href={resolvedSocials.telegram}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-2.5 py-1.5 rounded-lg bg-surface-2 hover:bg-line text-ink border border-line transition-colors flex items-center gap-1.5"
+                  >
+                    <Send size={12} className="text-side-b" />
+                    <span>Telegram</span>
+                  </a>
+                )}
+                {resolvedSocials.twitter && (
+                  <a
+                    href={resolvedSocials.twitter}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-2.5 py-1.5 rounded-lg bg-surface-2 hover:bg-line text-ink border border-line transition-colors flex items-center gap-1.5"
+                  >
+                    <Share2 size={12} className="text-accent" />
+                    <span>X</span>
+                  </a>
+                )}
+                {resolvedSocials.portfolio && (
+                  <a
+                    href={resolvedSocials.portfolio}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-2.5 py-1.5 rounded-lg bg-surface-2 hover:bg-line text-ink border border-line transition-colors flex items-center gap-1.5"
+                  >
+                    <ExternalLink size={12} className="text-accent" />
+                    <span>Portfolio</span>
+                  </a>
+                )}
+              </div>
             </div>
-          </div>
+          )}
         </div>
-      )}
-    </>
+
+        {/* 5. Bottom Vote Action */}
+        {onVote && (
+          <div className="p-5 sm:p-6 pt-3 border-t border-line/70 bg-surface sticky bottom-0 md:static pb-safe md:pb-6">
+            <button
+              type="button"
+              onClick={() => {
+                haptic(isSelected ? HAPTIC.unvote : HAPTIC.vote);
+                onVote();
+                onClose();
+              }}
+              className={`w-full py-3 px-4 rounded-full font-bold text-xs sm:text-sm uppercase tracking-wide flex items-center justify-center gap-2 transition-all active:scale-98 shadow-md cursor-pointer ${
+                isSelected
+                  ? 'bg-surface-2 hover:bg-surface text-danger border border-danger/40'
+                  : 'bg-accent text-on-accent hover:opacity-90'
+              }`}
+            >
+              {isSelected ? (
+                <>
+                  <X size={16} strokeWidth={2.5} className="text-danger" />
+                  <span>Cancel vote for this entry</span>
+                </>
+              ) : (
+                <>
+                  <Check size={16} strokeWidth={2.5} />
+                  <span>Vote for this entry</span>
+                </>
+              )}
+            </button>
+          </div>
+        )}
+      </aside>
+    </div>
   );
 }
+
 export default PhotoLightbox;

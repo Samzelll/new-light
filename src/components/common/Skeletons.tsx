@@ -36,7 +36,7 @@ export function ContestCardSkeleton({ heightClass = 'h-52' }: { heightClass?: st
  */
 export function ContestGridSkeleton({ count = 8 }: { count?: number }) {
   return (
-    <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-1.5 sm:gap-2.5 w-full">
+    <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 card-gap w-full">
       {Array.from({ length: count }).map((_, idx) => (
         <ContestCardSkeleton
           key={`s-c-${idx}`}
@@ -52,25 +52,24 @@ export function ContestGridSkeleton({ count = 8 }: { count?: number }) {
  */
 export function BattleArenaSkeleton() {
   return (
-    <div className="flex-1 flex flex-col h-full min-h-0 w-full animate-pulse gap-1.5 p-2">
-      {/* Title skeleton */}
-      <div className="h-5 w-48 bg-surface-2 rounded-md mx-auto my-1" />
-
-      {/* Top 50% card */}
-      <div className="flex-1 h-1/2 min-h-0 w-full rounded-2xl bg-surface border border-line relative overflow-hidden">
-        <div className="absolute inset-0 bg-gradient-to-t from-bg/90 via-transparent to-bg/20" />
-        <div className="absolute bottom-3 left-3 space-y-1.5">
-          <div className="h-3 w-20 rounded bg-surface-2" />
-          <div className="h-4 w-32 rounded bg-line" />
+    <div className="flex-1 flex flex-col h-full min-h-0 w-full animate-pulse stage-pad">
+      <div className="flex-1 battle-stage-grid min-h-0 w-full">
+        {/* Card A */}
+        <div className="min-h-0 w-full h-full rounded-2xl bg-surface border border-line relative overflow-hidden">
+          <div className="absolute inset-0 bg-gradient-to-t from-bg/90 via-transparent to-bg/20" />
+          <div className="absolute bottom-3 left-3 space-y-1.5">
+            <div className="h-3 w-20 rounded bg-surface-2" />
+            <div className="h-4 w-32 rounded bg-line" />
+          </div>
         </div>
-      </div>
 
-      {/* Bottom 50% card */}
-      <div className="flex-1 h-1/2 min-h-0 w-full rounded-2xl bg-surface border border-line relative overflow-hidden">
-        <div className="absolute inset-0 bg-gradient-to-t from-bg/90 via-transparent to-bg/20" />
-        <div className="absolute bottom-3 left-3 space-y-1.5">
-          <div className="h-3 w-20 rounded bg-surface-2" />
-          <div className="h-4 w-32 rounded bg-line" />
+        {/* Card B */}
+        <div className="min-h-0 w-full h-full rounded-2xl bg-surface border border-line relative overflow-hidden">
+          <div className="absolute inset-0 bg-gradient-to-t from-bg/90 via-transparent to-bg/20" />
+          <div className="absolute bottom-3 left-3 space-y-1.5">
+            <div className="h-3 w-20 rounded bg-surface-2" />
+            <div className="h-4 w-32 rounded bg-line" />
+          </div>
         </div>
       </div>
     </div>
@@ -78,13 +77,12 @@ export function BattleArenaSkeleton() {
 }
 
 /**
- * FeedGroupSkeleton renders the 4-item photo grid skeleton.
+ * FeedGroupSkeleton renders the 4-item photo grid skeleton (2x2 mobile, 4-in-a-row desktop/landscape).
  */
 export function FeedGroupSkeleton() {
   return (
-    <div className="flex-1 flex flex-col h-full min-h-0 p-3 space-y-3 animate-pulse">
-      <div className="h-6 w-44 bg-surface-2 rounded-md mx-auto" />
-      <div className="grid grid-cols-2 gap-2.5 flex-1 h-[460px]">
+    <div className="flex-1 flex flex-col h-full min-h-0 stage-pad animate-pulse">
+      <div className="feed-stage-grid flex-1 min-h-0 w-full">
         {[1, 2, 3, 4].map((i) => (
           <div
             key={i}
@@ -106,7 +104,7 @@ export function FeedGroupSkeleton() {
  */
 export function SearchResultsSkeleton({ count = 4 }: { count?: number }) {
   return (
-    <div className="flex flex-col gap-2.5 w-full animate-pulse">
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 card-gap w-full animate-pulse">
       {Array.from({ length: count }).map((_, i) => (
         <div
           key={i}

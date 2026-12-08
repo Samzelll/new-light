@@ -22,7 +22,6 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { resolveImageUrl, shouldBeUnoptimized } from '@/services/storageService';
 import {
-  FEED_SIZES,
   preloadPhoto,
   useBattleReady,
   calcPercents,
@@ -40,18 +39,11 @@ import type {
 import { BattleParticipantModal } from '@/components/battle/BattleParticipantModal';
 import {
   ChevronRight,
-  Check,
+  ChevronUp,
+  ChevronDown,
   X,
   Award,
-  Shield,
-  Tag,
-  ZoomIn,
-  ZoomOut,
-  Layers,
-  ArrowRight,
   ArrowUp,
-  RotateCcw,
-  Sparkles,
   AlertCircle,
 } from 'lucide-react';
 
@@ -135,15 +127,12 @@ function EmbeddedDescriptionSheet({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-line pb-3">
-          <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-accent" />
-            <h3 className="text-sm font-black text-ink font-display">{contest.title}</h3>
-          </div>
+          <h3 className="text-sm font-black text-ink font-display">{contest.title}</h3>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Закрыть описание"
-            className="w-7 h-7 rounded-full bg-surface-2 text-muted hover:text-ink flex items-center justify-center border border-line"
+            aria-label="Close description"
+            className="w-8 h-8 rounded-full bg-surface-2 text-muted hover:text-ink flex items-center justify-center border border-line"
           >
             <X size={15} />
           </button>
@@ -191,24 +180,24 @@ function EmbeddedDescriptionSheet({
 
 interface BattleSlideProps {
   battle: BattleItem;
+  battleIndex: number;
   isActive: boolean;
   userVote: BattleCorner | null;
   voteTotals?: { red: number; green: number };
-  canVote: boolean;
   onVote: (corner: BattleCorner) => void;
+  onStep: (delta: 1 | -1) => void;
   onOpenLightbox: (data: EmbeddedLightboxProps) => void;
-  onOpenDescription: () => void;
 }
 
 function BattleSlide({
   battle,
+  battleIndex,
   isActive,
   userVote,
   voteTotals,
-  canVote,
   onVote,
+  onStep,
   onOpenLightbox,
-  onOpenDescription,
 }: BattleSlideProps) {
   const { state: photosState, retry: retryPhotos } = useBattleReady(battle);
   useTimeToVotable(isActive, photosState);
@@ -227,18 +216,75 @@ function BattleSlide({
   const targetContestId = battle.contestId || battle.id;
   const isReady = photosState === 'ready';
 
+  const openRedLightbox = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    e.preventDefault();
+    onOpenLightbox({
+      isOpen: true,
+      onClose: () => {},
+      photoUrl: battle.red.photo,
+      photos: battle.red.photos || [battle.red.photo],
+      title: battle.red.name,
+      author: battle.red.author,
+      authorAvatar: battle.red.authorAvatar,
+      authorBio: battle.red.authorBio,
+      category: battle.category,
+      corner: 'red',
+      opponentName: battle.green.name,
+      opponentCorner: 'blue',
+      percentage: percentages.red,
+      opponentPercentage: percentages.green,
+      sponsorName: battle.red.sponsorName || battle.sponsorName,
+      sponsorTier: battle.red.sponsorTier,
+      prizePool: battle.red.prizePool,
+      tags: battle.tags,
+      socialLinks: battle.red.socialLinks,
+      isSelected: userVote === 'red',
+      onVote: isReady ? () => onVote('red') : undefined,
+    });
+  };
+
+  const openGreenLightbox = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    e.preventDefault();
+    onOpenLightbox({
+      isOpen: true,
+      onClose: () => {},
+      photoUrl: battle.green.photo,
+      photos: battle.green.photos || [battle.green.photo],
+      title: battle.green.name,
+      author: battle.green.author,
+      authorAvatar: battle.green.authorAvatar,
+      authorBio: battle.green.authorBio,
+      category: battle.category,
+      corner: 'blue',
+      opponentName: battle.red.name,
+      opponentCorner: 'red',
+      percentage: percentages.green,
+      opponentPercentage: percentages.red,
+      sponsorName: battle.green.sponsorName || battle.sponsorName,
+      sponsorTier: battle.green.sponsorTier,
+      prizePool: battle.green.prizePool,
+      tags: battle.tags,
+      socialLinks: battle.green.socialLinks,
+      isSelected: userVote === 'green',
+      onVote: isReady ? () => onVote('green') : undefined,
+    });
+  };
+
   return (
-    <div className="h-full w-full flex flex-col relative select-none px-1 pt-1 pb-1.5 sm:pb-2 lg:pb-1 overflow-hidden min-h-0">
-      {/* ── Арена 50/50: Две карточки ── */}
-      <div className="flex-1 flex flex-col relative overflow-hidden min-h-0 w-full h-full pb-0.5 gap-1.5">
+    <div className="h-full w-full flex flex-col relative select-none stage-pad overflow-hidden min-h-0">
+      {/* ── Arena 50/50: Top/Bottom on mobile portrait -> Left/Right side-by-side on desktop & landscape tablet ── */}
+      <div className="flex-1 battle-stage-grid relative overflow-hidden min-h-0 w-full h-full">
         {/* ══════════════════════════════════════════════════════════ */}
-        {/* 1. ВЕРХНЯЯ КАРТОЧКА (RED / SIDE-A CORNER) — 50% Высоты    */}
+        {/* 1. FIRST CARD (SIDE A — TOP on mobile / LEFT on desktop)  */}
         {/* ══════════════════════════════════════════════════════════ */}
         <div
           role="button"
           tabIndex={isReady ? 0 : -1}
           aria-disabled={!isReady}
           aria-pressed={userVote === 'red'}
+          aria-label={`Vote for ${battle.red.name || battle.red.author || 'first contender'}`}
           onClick={(e) => {
             e.stopPropagation();
             e.preventDefault();
@@ -246,93 +292,56 @@ function BattleSlide({
               onVote('red');
             }
           }}
-          className={`group relative flex-1 h-1/2 min-h-0 w-full overflow-hidden transition-all duration-300 origin-center rounded-2xl sm:rounded-3xl border border-line bg-surface ${
+          onKeyDown={(e) => {
+            if ((e.key === 'Enter' || e.key === ' ') && isReady) {
+              e.preventDefault();
+              onVote('red');
+            }
+          }}
+          className={`group relative min-h-0 min-w-0 w-full h-full overflow-hidden transition-all duration-300 origin-center rounded-2xl md:rounded-[24px] border bg-surface ${
             userVote === 'red'
-              ? 'scale-[0.88] ring-2 ring-side-a shadow-[0_0_30px_rgba(196,165,116,0.35)] z-10 cursor-pointer'
+              ? 'scale-[0.96] md:scale-[0.985] border-side-a ring-2 ring-side-a/85 shadow-[0_0_32px_rgba(196,165,116,0.3)] z-10 cursor-pointer'
               : userVote === 'green'
-              ? 'opacity-70 brightness-[0.7] cursor-pointer hover:opacity-90'
+              ? 'border-line opacity-68 brightness-[0.75] cursor-pointer hover:opacity-90 hover:brightness-95'
               : isReady
-              ? 'cursor-pointer hover:brightness-105 active:scale-[0.98]'
-              : 'cursor-wait'
+              ? 'border-line/90 cursor-pointer hover:border-side-a/45 hover:brightness-[1.03] active:scale-[0.985]'
+              : 'border-line cursor-wait'
           }`}
         >
-          {/* Skeleton Shimmer пока фото не декодированы */}
+          {/* Skeleton Shimmer while decoding */}
           {!isReady && (
-            <div className="absolute inset-0 bg-surface-2 animate-pulse flex items-center justify-center z-10">
-              <div className="w-8 h-8 rounded-full bg-line/80 animate-ping opacity-40" />
-            </div>
+            <div className="absolute inset-0 bg-surface-2 animate-pulse flex items-center justify-center z-10" />
           )}
 
-          {/* Фото участника */}
+          {/* Competitor Photo */}
           {battle.red?.photo && (
             <Image
               src={battle.red.photo}
               alt={battle.red.name}
               fill
               loader={photoLoader}
-              sizes={FEED_SIZES}
+              sizes="(max-width: 767px) 100vw, 50vw"
               priority={isActive}
               referrerPolicy="no-referrer"
-              className={`object-cover object-center transition-all duration-500 ${
+              className={`object-cover object-center transition-all duration-700 ease-out ${
                 isReady ? 'opacity-100' : 'opacity-0'
-              } ${userVote === 'red' ? '' : 'group-hover:scale-105'}`}
+              } ${userVote === 'red' ? 'scale-[1.02]' : 'group-hover:scale-[1.035]'}`}
             />
           )}
 
-          {/* Затемнение */}
-          <div className="absolute inset-0 bg-gradient-to-b from-black/55 via-transparent to-bg/85 pointer-events-none" />
+          {/* Refined Editorial Bottom Scrim */}
+          <div className="absolute inset-x-0 bottom-0 h-[44%] bg-gradient-to-t from-[#131110]/95 via-[#131110]/52 to-transparent pointer-events-none" />
 
-          {/* Верхняя плашка карточки: Бейдж выбора */}
-          <div className="absolute top-2.5 left-2.5 right-2.5 z-10 flex items-center justify-between">
-            <div>
-              {userVote === 'red' && (
-                <span
-                  className="px-2.5 py-0.5 rounded-full bg-accent text-accent-fg font-extrabold text-[11px] flex items-center gap-1.5 shadow-md border border-accent/40 animate-fade-in transition-colors cursor-pointer"
-                  title="Tap again to deselect"
-                >
-                  <Check size={12} strokeWidth={3} />
-                  <span>Selected</span>
-                </span>
-              )}
-            </div>
-          </div>
-
-          {/* Нижняя плашка: Автор + Название работы (нажатие открывает фото) */}
-          <div className="absolute bottom-2.5 left-3 right-20 z-10">
+          {/* Bottom-left: Unboxed Editorial Typography (opens full photo) */}
+          <div className="absolute bottom-3 left-3.5 right-24 md:bottom-4 md:left-4 md:right-28 z-10">
             <button
               type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                e.preventDefault();
-                onOpenLightbox({
-                  isOpen: true,
-                  onClose: () => {},
-                  photoUrl: battle.red.photo,
-                  photos: battle.red.photos || [battle.red.photo],
-                  title: battle.red.name,
-                  author: battle.red.author,
-                  authorAvatar: battle.red.authorAvatar,
-                  authorBio: battle.red.authorBio,
-                  category: battle.category,
-                  corner: 'red',
-                  opponentName: battle.green.name,
-                  opponentCorner: 'blue',
-                  percentage: percentages.red,
-                  opponentPercentage: percentages.green,
-                  sponsorName: battle.red.sponsorName || battle.sponsorName,
-                  sponsorTier: battle.red.sponsorTier,
-                  prizePool: battle.red.prizePool,
-                  tags: battle.tags,
-                  socialLinks: battle.red.socialLinks,
-                  isSelected: userVote === 'red',
-                  onVote: isReady ? () => onVote('red') : undefined,
-                });
-              }}
-              className="group/author flex items-center gap-2 min-w-0 max-w-full text-left rounded-md px-1.5 py-1 -ml-1 -mb-1 bg-surface/50 hover:bg-surface/85 active:scale-95 backdrop-blur-xs transition-all cursor-pointer pointer-events-auto border border-transparent hover:border-line shadow-xs"
-              aria-label={`Inspect ${battle.red.name || battle.red.author || 'competitor'} photo`}
+              onClick={openRedLightbox}
+              className="group/author flex items-center gap-2.5 min-w-0 max-w-full text-left cursor-pointer pointer-events-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-side-a rounded-md"
+              aria-label={`Inspect ${battle.red.name || battle.red.author || 'first contender'} details`}
             >
               {battle.red.author && battle.red.authorAvatar && (
-                <div className="relative w-6 h-6 rounded-full overflow-hidden border border-line-strong shadow-sm shrink-0">
+                <div className="relative w-7 h-7 md:w-8 md:h-8 rounded-full overflow-hidden border border-side-a/50 shadow-md shrink-0">
                   <Image
                     src={resolveImageUrl(battle.red.authorAvatar, 'avatars')}
                     alt={battle.red.author}
@@ -344,60 +353,59 @@ function BattleSlide({
                 </div>
               )}
               <div className="min-w-0">
-                {battle.red.author && (
-                  <span className="text-xs sm:text-sm font-black text-ink font-display drop-shadow-lg truncate block leading-tight group-hover/author:text-accent transition-colors">
-                    {battle.red.author}
+                {battle.red.name && (
+                  <span className="text-[15px] sm:text-base md:text-lg font-semibold text-ink font-display [text-shadow:0_2px_12px_rgba(0,0,0,0.92)] truncate block leading-snug group-hover/author:text-side-a transition-colors">
+                    {battle.red.name}
                   </span>
                 )}
-                {battle.red.name && (
-                  <span
-                    className={`${
-                      battle.red.author
-                        ? 'text-[10px] sm:text-[11px] text-muted font-medium mt-0.5'
-                        : 'text-sm sm:text-base font-black text-ink'
-                    } drop-shadow truncate block leading-tight group-hover/author:text-accent transition-colors`}
-                  >
-                    {battle.red.name}
+                {battle.red.author && (
+                  <span className="text-[11px] sm:text-xs text-ink/75 font-medium [text-shadow:0_1px_8px_rgba(0,0,0,0.88)] truncate block leading-tight mt-0.5">
+                    {battle.red.author}
                   </span>
                 )}
               </div>
             </button>
           </div>
 
-          {/* Процент голосов (отображается только внизу после голосования: выбранный больше и выделен акцентным цветом сайта) */}
+          {/* Vote percentage readout: symmetrical bottom-right */}
           {userVote && (
-            <div className="absolute bottom-2.5 right-3 z-10 animate-fade-in pointer-events-none">
-              <div
-                className={`transition-all duration-300 backdrop-blur-md shadow-lg shrink-0 tabular-nums border ${
+            <div className="battle-pct-pos z-10 animate-fade-in pointer-events-none text-right">
+              <span
+                className={`font-display leading-none block tabular-nums [text-shadow:0_2px_14px_rgba(0,0,0,0.9)] transition-all ${
                   userVote === 'red'
-                    ? 'px-3 py-1.5 rounded-xl text-sm sm:text-base font-black bg-surface-2/95 text-accent border-accent/50 ring-1 ring-accent/30 shadow-accent/10 scale-105'
-                    : 'px-2.5 py-1 rounded-xl text-xs sm:text-sm font-bold bg-surface/75 text-muted border-line'
+                    ? 'text-2xl sm:text-3xl md:text-4xl font-bold text-side-a'
+                    : 'text-xl sm:text-2xl md:text-3xl font-semibold text-ink/75'
                 }`}
               >
                 {percentages.red}%
-              </div>
+              </span>
+              <span className="block text-[10px] md:text-[11px] font-semibold text-ink/70 tracking-wide mt-0.5 [text-shadow:0_1px_6px_rgba(0,0,0,0.9)]">
+                {userVote === 'red' ? 'Your pick' : 'Standing'}
+              </span>
             </div>
           )}
+
         </div>
 
         {/* ══════════════════════════════════════════════════════════ */}
-        {/* ЦЕНТРАЛЬНЫЙ БЕЙДЖ "VS"                                     */}
+        {/* CENTRAL "VS" BADGE (Subtle semi-transparent medallion)    */}
         {/* ══════════════════════════════════════════════════════════ */}
         <div
           aria-hidden="true"
-          className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 w-9 h-9 rounded-full bg-accent border-2 border-bg flex items-center justify-center font-black text-xs text-on-accent shadow-2xl pointer-events-none ring-1 ring-accent-soft/40 animate-pulse"
+          className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 w-9 h-9 md:w-10 md:h-10 rounded-full bg-[#131110]/55 backdrop-blur-md border border-accent/30 flex items-center justify-center font-semibold text-[11px] md:text-xs text-ink/75 pointer-events-none font-display tracking-wider"
         >
           VS
         </div>
 
         {/* ══════════════════════════════════════════════════════════ */}
-        {/* 2. НИЖНЯЯ КАРТОЧКА (SIDE-B CORNER) — 50% Высоты          */}
+        {/* 2. SECOND CARD (SIDE B — BOTTOM on mobile / RIGHT on desktop) */}
         {/* ══════════════════════════════════════════════════════════ */}
         <div
           role="button"
           tabIndex={isReady ? 0 : -1}
           aria-disabled={!isReady}
           aria-pressed={userVote === 'green'}
+          aria-label={`Vote for ${battle.green.name || battle.green.author || 'second contender'}`}
           onClick={(e) => {
             e.stopPropagation();
             e.preventDefault();
@@ -405,93 +413,56 @@ function BattleSlide({
               onVote('green');
             }
           }}
-          className={`group relative flex-1 h-1/2 min-h-0 w-full overflow-hidden transition-all duration-300 origin-center rounded-2xl sm:rounded-3xl border border-line bg-surface ${
+          onKeyDown={(e) => {
+            if ((e.key === 'Enter' || e.key === ' ') && isReady) {
+              e.preventDefault();
+              onVote('green');
+            }
+          }}
+          className={`group relative min-h-0 min-w-0 w-full h-full overflow-hidden transition-all duration-300 origin-center rounded-2xl md:rounded-[24px] border bg-surface ${
             userVote === 'green'
-              ? 'scale-[0.88] ring-2 ring-side-b shadow-[0_0_30px_rgba(138,160,196,0.35)] z-10 cursor-pointer'
+              ? 'scale-[0.96] md:scale-[0.985] border-side-b ring-2 ring-side-b/85 shadow-[0_0_32px_rgba(138,160,196,0.3)] z-10 cursor-pointer'
               : userVote === 'red'
-              ? 'opacity-70 brightness-[0.7] cursor-pointer hover:opacity-90'
+              ? 'border-line opacity-68 brightness-[0.75] cursor-pointer hover:opacity-90 hover:brightness-95'
               : isReady
-              ? 'cursor-pointer hover:brightness-105 active:scale-[0.98]'
-              : 'cursor-wait'
+              ? 'border-line/90 cursor-pointer hover:border-side-b/45 hover:brightness-[1.03] active:scale-[0.985]'
+              : 'border-line cursor-wait'
           }`}
         >
-          {/* Skeleton Shimmer пока фото не декодированы */}
+          {/* Skeleton Shimmer while decoding */}
           {!isReady && (
-            <div className="absolute inset-0 bg-surface-2 animate-pulse flex items-center justify-center z-10">
-              <div className="w-8 h-8 rounded-full bg-line/80 animate-ping opacity-40" />
-            </div>
+            <div className="absolute inset-0 bg-surface-2 animate-pulse flex items-center justify-center z-10" />
           )}
 
-          {/* Фото участника */}
+          {/* Competitor Photo */}
           {battle.green?.photo && (
             <Image
               src={battle.green.photo}
               alt={battle.green.name}
               fill
               loader={photoLoader}
-              sizes={FEED_SIZES}
+              sizes="(max-width: 767px) 100vw, 50vw"
               priority={isActive}
               referrerPolicy="no-referrer"
-              className={`object-cover object-center transition-all duration-500 ${
+              className={`object-cover object-center transition-all duration-700 ease-out ${
                 isReady ? 'opacity-100' : 'opacity-0'
-              } ${userVote === 'green' ? '' : 'group-hover:scale-105'}`}
+              } ${userVote === 'green' ? 'scale-[1.02]' : 'group-hover:scale-[1.035]'}`}
             />
           )}
 
-          {/* Затемнение */}
-          <div className="absolute inset-0 bg-gradient-to-b from-black/55 via-transparent to-bg/85 pointer-events-none" />
+          {/* Refined Editorial Bottom Scrim */}
+          <div className="absolute inset-x-0 bottom-0 h-[44%] bg-gradient-to-t from-[#131110]/95 via-[#131110]/52 to-transparent pointer-events-none" />
 
-          {/* Верхняя плашка карточки: Бейдж выбора */}
-          <div className="absolute top-2.5 left-2.5 right-2.5 z-10 flex items-center justify-between">
-            <div>
-              {userVote === 'green' && (
-                <span
-                  className="px-2.5 py-0.5 rounded-full bg-accent text-accent-fg font-extrabold text-[11px] flex items-center gap-1.5 shadow-md border border-accent/40 animate-fade-in transition-colors cursor-pointer"
-                  title="Tap again to deselect"
-                >
-                  <Check size={12} strokeWidth={3} />
-                  <span>Selected</span>
-                </span>
-              )}
-            </div>
-          </div>
-
-          {/* Нижняя плашка: Автор + Название работы (нажатие открывает фото) */}
-          <div className="absolute bottom-2.5 left-3 right-20 z-10">
+          {/* Bottom-left: Unboxed Editorial Typography (100% Symmetrical Baseline with Side A) */}
+          <div className="absolute bottom-3 left-3.5 right-24 md:bottom-4 md:left-4 md:right-28 z-10">
             <button
               type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                e.preventDefault();
-                onOpenLightbox({
-                  isOpen: true,
-                  onClose: () => {},
-                  photoUrl: battle.green.photo,
-                  photos: battle.green.photos || [battle.green.photo],
-                  title: battle.green.name,
-                  author: battle.green.author,
-                  authorAvatar: battle.green.authorAvatar,
-                  authorBio: battle.green.authorBio,
-                  category: battle.category,
-                  corner: 'blue',
-                  opponentName: battle.red.name,
-                  opponentCorner: 'red',
-                  percentage: percentages.green,
-                  opponentPercentage: percentages.red,
-                  sponsorName: battle.green.sponsorName || battle.sponsorName,
-                  sponsorTier: battle.green.sponsorTier,
-                  prizePool: battle.green.prizePool,
-                  tags: battle.tags,
-                  socialLinks: battle.green.socialLinks,
-                  isSelected: userVote === 'green',
-                  onVote: isReady ? () => onVote('green') : undefined,
-                });
-              }}
-              className="group/author flex items-center gap-2 min-w-0 max-w-full text-left rounded-md px-1.5 py-1 -ml-1 -mb-1 bg-surface/50 hover:bg-surface/85 active:scale-95 backdrop-blur-xs transition-all cursor-pointer pointer-events-auto border border-transparent hover:border-line shadow-xs"
-              aria-label={`Inspect ${battle.green.name || battle.green.author || 'competitor'} photo`}
+              onClick={openGreenLightbox}
+              className="group/author flex items-center gap-2.5 min-w-0 max-w-full text-left cursor-pointer pointer-events-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-side-b rounded-md"
+              aria-label={`Inspect ${battle.green.name || battle.green.author || 'second contender'} details`}
             >
               {battle.green.author && battle.green.authorAvatar && (
-                <div className="relative w-6 h-6 rounded-full overflow-hidden border border-line-strong shadow-sm shrink-0">
+                <div className="relative w-7 h-7 md:w-8 md:h-8 rounded-full overflow-hidden border border-side-b/50 shadow-md shrink-0">
                   <Image
                     src={resolveImageUrl(battle.green.authorAvatar, 'avatars')}
                     alt={battle.green.author}
@@ -503,51 +474,95 @@ function BattleSlide({
                 </div>
               )}
               <div className="min-w-0">
-                {battle.green.author && (
-                  <span className="text-xs sm:text-sm font-black text-ink font-display drop-shadow-lg truncate block leading-tight group-hover/author:text-accent transition-colors">
-                    {battle.green.author}
+                {battle.green.name && (
+                  <span className="text-[15px] sm:text-base md:text-lg font-semibold text-ink font-display [text-shadow:0_2px_12px_rgba(0,0,0,0.92)] truncate block leading-snug group-hover/author:text-side-b transition-colors">
+                    {battle.green.name}
                   </span>
                 )}
-                {battle.green.name && (
-                  <span
-                    className={`${
-                      battle.green.author
-                        ? 'text-[10px] sm:text-[11px] text-muted font-medium mt-0.5'
-                        : 'text-sm sm:text-base font-black text-ink'
-                    } drop-shadow truncate block leading-tight group-hover/author:text-accent transition-colors`}
-                  >
-                    {battle.green.name}
+                {battle.green.author && (
+                  <span className="text-[11px] sm:text-xs text-ink/75 font-medium [text-shadow:0_1px_8px_rgba(0,0,0,0.88)] truncate block leading-tight mt-0.5">
+                    {battle.green.author}
                   </span>
                 )}
               </div>
             </button>
           </div>
 
-          {/* Процент голосов (отображается только внизу после голосования: выбранный больше и выделен акцентным цветом сайта) */}
+          {/* Vote percentage readout: symmetrical bottom-right */}
           {userVote && (
-            <div className="absolute bottom-2.5 right-3 z-10 animate-fade-in pointer-events-none">
-              <div
-                className={`transition-all duration-300 backdrop-blur-md shadow-lg shrink-0 tabular-nums border ${
+            <div className="battle-pct-pos z-10 animate-fade-in pointer-events-none text-right">
+              <span
+                className={`font-display leading-none block tabular-nums [text-shadow:0_2px_14px_rgba(0,0,0,0.9)] transition-all ${
                   userVote === 'green'
-                    ? 'px-3 py-1.5 rounded-xl text-sm sm:text-base font-black bg-surface-2/95 text-accent border-accent/50 ring-1 ring-accent/30 shadow-accent/10 scale-105'
-                    : 'px-2.5 py-1 rounded-xl text-xs sm:text-sm font-bold bg-surface/75 text-muted border-line'
+                    ? 'text-2xl sm:text-3xl md:text-4xl font-bold text-side-b'
+                    : 'text-xl sm:text-2xl md:text-3xl font-semibold text-ink/75'
                 }`}
               >
                 {percentages.green}%
-              </div>
+              </span>
+              <span className="block text-[10px] md:text-[11px] font-semibold text-ink/70 tracking-wide mt-0.5 [text-shadow:0_1px_6px_rgba(0,0,0,0.9)]">
+                {userVote === 'green' ? 'Your pick' : 'Standing'}
+              </span>
             </div>
           )}
+
         </div>
       </div>
 
-      {/* ── Нижняя плашка конкурса (правый нижний угол под участниками) ── */}
-      <footer className="flex items-center justify-end px-2 pt-1.5 pb-0.5 shrink-0 z-20 w-full">
+      {/* ── Editorial Footer Strip: Split Up/Down Buttons, Mathematically Centered Split Bar & Bottom-Right Contest Title ── */}
+      <footer className="stage-contest-footer battle-stage-footer">
+        {/* Desktop & Landscape Tablet Controls (Left): Two Separate Up / Down Buttons */}
+        <div className="stage-desktop-only items-center gap-2 justify-self-start">
+          <button
+            type="button"
+            onClick={() => onStep(-1)}
+            disabled={battleIndex === 0}
+            aria-label="Previous battle"
+            className="w-9 h-9 rounded-full bg-surface/90 hover:bg-surface-2 border border-line hover:border-line-strong text-muted hover:text-ink disabled:opacity-30 disabled:pointer-events-none flex items-center justify-center transition-colors active:scale-95"
+          >
+            <ChevronUp size={17} strokeWidth={2.4} />
+          </button>
+          <button
+            type="button"
+            onClick={() => onStep(1)}
+            aria-label="Next battle"
+            className="w-9 h-9 rounded-full bg-surface/90 hover:bg-surface-2 border border-line hover:border-line-strong text-muted hover:text-ink flex items-center justify-center transition-colors active:scale-95"
+          >
+            <ChevronDown size={17} strokeWidth={2.4} />
+          </button>
+        </div>
+
+        {/* Center Live Split Bar on Desktop & Landscape Tablet (Dead-centered under the VS seam) */}
+        <div className="stage-desktop-only items-center justify-center min-w-0">
+          {userVote && (
+            <div className="flex items-center gap-3 w-[260px] md:w-[320px] lg:w-[400px] xl:w-[460px] animate-fade-in">
+              <span className="text-sm md:text-base font-bold font-display text-side-a tabular-nums whitespace-nowrap">
+                {percentages.red}%
+              </span>
+              <div className="flex-1 h-2.5 md:h-3 rounded-full bg-surface-2 overflow-hidden flex border border-line/80 shadow-inner">
+                <div
+                  className="h-full bg-side-a transition-all duration-500"
+                  style={{ width: `${percentages.red}%` }}
+                />
+                <div
+                  className="h-full bg-side-b transition-all duration-500"
+                  style={{ width: `${percentages.green}%` }}
+                />
+              </div>
+              <span className="text-sm md:text-base font-bold font-display text-side-b tabular-nums whitespace-nowrap">
+                {percentages.green}%
+              </span>
+            </div>
+          )}
+        </div>
+
+        {/* Contest Title Link (Bottom-Right Corner) */}
         <Link
           href={`/contest/${targetContestId}`}
-          className="group inline-flex items-center justify-end gap-1.5 text-right cursor-pointer transition-all active:scale-95 py-1 px-3 rounded-full bg-surface/90 hover:bg-surface-2 border border-line/90 backdrop-blur-md shadow-sm max-w-[85%]"
-          title="Открыть детали и правила конкурса"
+          className="stage-contest-link group max-w-[88vw] md:max-w-[380px] justify-self-end"
+          title="Open duel details & rules"
         >
-          <span className="text-xs sm:text-sm font-bold tracking-wide text-ink group-hover:text-accent font-display transition-colors truncate drop-shadow-sm">
+          <span className="text-xs md:text-[13px] font-bold tracking-wide text-ink group-hover:text-accent font-display transition-colors truncate">
             {battle.title}
           </span>
           <ChevronRight
@@ -557,17 +572,17 @@ function BattleSlide({
         </Link>
       </footer>
 
-      {/* Ошибка загрузки фото с возможностью повтора */}
+      {/* Image Load Error Retry Pill */}
       {photosState === 'error' && (
         <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 px-3.5 py-1.5 rounded-full bg-surface border border-danger/60 text-danger text-xs font-bold flex items-center gap-2 shadow-xl animate-fade-in">
           <AlertCircle size={14} className="text-danger shrink-0" />
-          <span>Фото не загрузились</span>
+          <span>Failed to load photos</span>
           <button
             type="button"
             onClick={retryPhotos}
             className="underline hover:text-ink transition-colors"
           >
-            Повторить
+            Retry
           </button>
         </div>
       )}
@@ -587,24 +602,23 @@ interface EndOfFeedSlideProps {
 function EndOfFeedSlide({ onScrollToTop, onResetFilters }: EndOfFeedSlideProps) {
   return (
     <div className="h-full w-full flex flex-col items-center justify-center p-6 text-center select-none bg-bg">
-      <div className="w-16 h-16 rounded-3xl bg-surface border border-line flex items-center justify-center text-3xl mb-4 shadow-xl">
-        🏆
+      <div className="w-16 h-16 rounded-3xl bg-surface border border-line flex items-center justify-center text-accent mb-4 shadow-xl">
+        <Award size={28} />
       </div>
-      <h3 className="text-base sm:text-lg font-black text-ink font-display mb-2 tracking-wide">
-        Вы посмотрели все дуэли
+      <h3 className="text-base sm:text-lg font-bold text-ink font-display mb-2 tracking-wide">
+        You&apos;ve viewed all active duels
       </h3>
       <p className="text-xs text-muted mb-6 max-w-xs leading-relaxed">
-        Все активные 1v1 батлы в этой подборке просмотрены. Вы можете вернуться к началу
-        или выбрать другие категории.
+        Every 1v1 battle in this lineup has been viewed. Return to the top or adjust your filters to explore more.
       </p>
       <div className="flex flex-col sm:flex-row items-center gap-3 w-full max-w-xs">
         <button
           type="button"
           onClick={onScrollToTop}
-          className="w-full py-3 px-5 rounded-full bg-accent-solid hover:bg-accent-hover text-white font-black text-xs uppercase tracking-wide flex items-center justify-center gap-2 shadow-lg shadow-black/30 transition-all active:scale-95"
+          className="w-full py-3 px-5 rounded-full bg-accent-solid hover:bg-accent-hover text-white font-bold text-xs uppercase tracking-wide flex items-center justify-center gap-2 shadow-lg shadow-black/30 transition-all active:scale-95"
         >
           <ArrowUp size={16} strokeWidth={2.5} />
-          <span>Вернуться в начало</span>
+          <span>Back to top</span>
         </button>
         {onResetFilters && (
           <button
@@ -612,7 +626,7 @@ function EndOfFeedSlide({ onScrollToTop, onResetFilters }: EndOfFeedSlideProps) 
             onClick={onResetFilters}
             className="w-full py-3 px-5 rounded-full bg-surface hover:bg-surface-2 text-muted hover:text-ink font-bold text-xs border border-line-strong transition-all active:scale-95"
           >
-            Сбросить фильтры
+            Reset filters
           </button>
         )}
       </div>
@@ -764,26 +778,7 @@ export function LiveBattleFeedComplete({
     }
   }, [activeIndex, battles.length, onLoadMore]);
 
-  // 5.6. Клавиатурная навигация (ArrowDown / ArrowUp)
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      const scroller = scrollerRef.current;
-      if (!scroller || modalOpen || lightboxData || isDescriptionOpen) return;
-
-      if (e.key === 'ArrowDown') {
-        e.preventDefault();
-        scroller.scrollBy({ top: scroller.clientHeight, behavior: 'smooth' });
-      } else if (e.key === 'ArrowUp') {
-        e.preventDefault();
-        scroller.scrollBy({ top: -scroller.clientHeight, behavior: 'smooth' });
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [modalOpen, lightboxData, isDescriptionOpen]);
-
-  // 5.7. Голосование и отмена голоса (toggle / unvote)
+  // 5.6. Голосование и отмена голоса (toggle / unvote)
   const handleVote = useCallback(
     async (battle: BattleItem, corner: BattleCorner) => {
       const bId = battle.id;
@@ -860,8 +855,47 @@ export function LiveBattleFeedComplete({
     [battleVotes, localVotes, onVote, updateActiveId]
   );
 
+  // 5.7. Клавиатурная навигация (ArrowDown / ArrowUp) и быстрое голосование (1 / 2 / ArrowLeft / ArrowRight)
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const scroller = scrollerRef.current;
+      if (!scroller || modalOpen || lightboxData || isDescriptionOpen) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        scroller.scrollBy({ top: scroller.clientHeight, behavior: 'smooth' });
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        scroller.scrollBy({ top: -scroller.clientHeight, behavior: 'smooth' });
+      } else if (e.key === '1' || e.key === 'ArrowLeft') {
+        const currentBattle = battles[activeIndex];
+        if (currentBattle) {
+          e.preventDefault();
+          handleVote(currentBattle, 'red');
+        }
+      } else if (e.key === '2' || e.key === 'ArrowRight') {
+        const currentBattle = battles[activeIndex];
+        if (currentBattle) {
+          e.preventDefault();
+          handleVote(currentBattle, 'green');
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [modalOpen, lightboxData, isDescriptionOpen, battles, activeIndex, handleVote]);
+
   const handleScrollToTop = useCallback(() => {
     scrollerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const scrollStep = useCallback((delta: 1 | -1) => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    scroller.scrollBy({ top: delta * scroller.clientHeight, behavior: 'smooth' });
   }, []);
 
   // Пустое состояние
@@ -909,7 +943,7 @@ export function LiveBattleFeedComplete({
         onScroll={handleScroll}
         className="flex-1 w-full h-full overflow-y-scroll snap-y snap-mandatory overscroll-y-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
-        {battles.map((battle) => {
+        {battles.map((battle, battleIndex) => {
           const userVote =
             localVotes[battle.id]?.corner || battleVotes[battle.id] || null;
           const voteTotals = localVotes[battle.id]?.totals;
@@ -922,13 +956,13 @@ export function LiveBattleFeedComplete({
             >
               <BattleSlide
                 battle={battle}
+                battleIndex={battleIndex}
                 isActive={battle.id === activeId}
                 userVote={userVote}
                 voteTotals={voteTotals}
-                canVote={true}
                 onVote={(corner) => handleVote(battle, corner)}
+                onStep={scrollStep}
                 onOpenLightbox={(data) => setLightboxData(data)}
-                onOpenDescription={() => setIsDescriptionOpen(true)}
               />
             </section>
           );

@@ -2,274 +2,272 @@
 
 export const dynamic = 'force-dynamic';
 
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { useState, useEffect, useMemo, Suspense } from 'react';
+import { useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { Search, X, Star, ArrowLeft, User, PlusCircle } from 'lucide-react';
+import { Search, X, Star, PlusCircle, Compass } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
+import { PageHeader } from '@/components/layout/PageHeader';
+import { PageShell } from '@/components/navigation/PageShell';
 import { SearchResultsSkeleton } from '@/components/common/Skeletons';
 import { LazyImage } from '@/components/common/LazyImage';
+import type { Contest } from '@/services/contestService';
 
-const TYPE_CONFIG: Record<string, { color: string; bg: string; border: string }> = {
-  battle:   { color: '#E85102', bg: 'rgba(232, 81, 2, 0.12)',  border: 'rgba(232, 81, 2, 0.35)' },
-  race:     { color: '#f59e0b', bg: 'rgba(245, 158, 11, 0.12)', border: 'rgba(245, 158, 11, 0.3)' },
-  eternal:  { color: '#a855f7', bg: 'rgba(168, 85, 247, 0.12)', border: 'rgba(168, 85, 247, 0.3)' },
-  standard: { color: '#F9F9F9', bg: '#333333',                 border: '#484848' },
+const FORMAT_FILTERS = [
+  { id: 'all', label: 'All Formats' },
+  { id: 'battle', label: '1v1 Battle' },
+  { id: 'race', label: 'Live Race' },
+  { id: 'standard', label: 'Standard' },
+  { id: 'eternal', label: 'Hall of Fame' },
+] as const;
+
+const TYPE_LABELS: Record<string, string> = {
+  battle: '1v1 Battle',
+  race: 'Live Race',
+  eternal: 'Hall of Fame',
+  standard: 'Standard',
 };
 
-export default function SearchPage() {
-  const { isAuthenticated, profile } = useAuth();
-  const [mounted, setMounted] = useState(false);
-  const [query, setQuery] = useState('');
-  const [results, setResults] = useState<any[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [searched, setSearched] = useState(false);
-  const debounceRef = useRef<NodeJS.Timeout | null>(null);
+function SearchPageContent() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const initialQuery = searchParams.get('q') ?? '';
+  const { profile } = useAuth();
+
+  const [query, setQuery] = useState(initialQuery);
+  const [selectedType, setSelectedType] = useState<string>('all');
+  const [catalog, setCatalog] = useState<Contest[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const canCreate =
+    profile && ['admin', 'developer', 'creator'].includes(profile.role);
 
   useEffect(() => {
-    setMounted(true);
+    setQuery(initialQuery);
+  }, [initialQuery]);
+
+  useEffect(() => {
+    let active = true;
+    async function loadCatalog() {
+      setLoading(true);
+      try {
+        const { getContests } = await import('@/services/contestService');
+        const { data } = await getContests({ includePausedOrBlocked: true });
+        if (active) setCatalog(data || []);
+      } catch {
+        if (active) setCatalog([]);
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    loadCatalog();
+    return () => {
+      active = false;
+    };
   }, []);
 
-  const allowedRoles = ['admin', 'developer', 'creator'];
-  const canCreate = profile && allowedRoles.includes(profile.role);
-
-  const executeSearch = useCallback(async (q: string) => {
-    if (!q.trim()) { setResults([]); setSearched(false); setLoading(false); return; }
-    setLoading(true);
-    setSearched(true);
-    try {
-      const { getContests } = await import('@/services/contestService');
-      const { data } = await getContests({ includePausedOrBlocked: true });
-      // Client-side filter by title and description
-      const filtered = (data || []).filter((c: any) =>
-        c.title?.toLowerCase().includes(q.toLowerCase()) ||
-        c.description?.toLowerCase().includes(q.toLowerCase())
+  const filteredResults = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return catalog.filter((c) => {
+      const matchesType = selectedType === 'all' || c.type === selectedType;
+      if (!matchesType) return false;
+      if (!q) return true;
+      return (
+        c.title?.toLowerCase().includes(q) ||
+        c.description?.toLowerCase().includes(q) ||
+        c.categories?.name?.toLowerCase().includes(q) ||
+        c.type?.toLowerCase().includes(q)
       );
-      setResults(filtered);
-    } catch {
-      setResults([]);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    });
+  }, [catalog, query, selectedType]);
 
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const val = e.target.value;
-    setQuery(val);
-    if (debounceRef.current) clearTimeout(debounceRef.current);
-    if (!val.trim()) {
-      setResults([]);
-      setSearched(false);
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    debounceRef.current = setTimeout(() => {
-      executeSearch(val);
-    }, 250);
+  const handleClear = () => {
+    setQuery('');
+    router.replace('/search', { scroll: false });
   };
 
   return (
-    <main className="page-container animate-fade-in bg-[#000000] text-[#F9F9F9]">
-      {/* ── Top Mobile Header with Navigation ── */}
-      <header className="flex items-center justify-between py-3 mb-4 border-b border-[#333333]">
-        <div className="flex items-center gap-2.5">
-          <Link
-            href="/"
-            aria-label="Back to Home"
-            className="w-9 h-9 rounded-xl bg-[#333333] hover:bg-[#484848] text-[#F9F9F9] flex items-center justify-center transition-colors border border-[#484848]"
-          >
-            <ArrowLeft size={18} strokeWidth={2.5} />
-          </Link>
-          <div>
-            <h1 className="text-base font-extrabold tracking-tight text-[#F9F9F9] leading-none">
-              Search
-            </h1>
-            <span className="text-[10px] font-semibold text-[#646464] tracking-wider uppercase">
-              Contest Catalog
-            </span>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          {canCreate && (
+    <div className="min-h-screen bg-bg text-ink font-sans">
+      <PageHeader
+        title="Search"
+        backHref="/"
+        actions={
+          canCreate ? (
             <Link
               href="/create"
               aria-label="Create contest"
-              className="w-9 h-9 rounded-xl bg-[#E85102] hover:bg-[#c94300] text-[#F9F9F9] flex items-center justify-center transition-colors shadow-sm"
-              title="Create contest"
+              className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-accent-solid hover:bg-accent-hover text-white transition-colors"
             >
-              <PlusCircle size={18} strokeWidth={2.5} />
+              <PlusCircle size={18} strokeWidth={2.2} />
             </Link>
-          )}
+          ) : undefined
+        }
+      />
 
-          <Link
-            href={mounted && isAuthenticated ? "/profile" : "/auth"}
-            aria-label="Profile"
-            className="w-9 h-9 rounded-xl bg-[#333333] hover:bg-[#484848] text-[#F9F9F9] flex items-center justify-center transition-colors border border-[#484848]"
-            suppressHydrationWarning
-          >
-            {mounted && isAuthenticated && profile?.username ? (
-              <span className="text-xs font-bold text-[#E85102]">
-                {profile.username[0].toUpperCase()}
-              </span>
-            ) : (
-              <User size={18} strokeWidth={2} />
+      <PageShell size="wide">
+        {/* Search Header + Input */}
+        <div className="max-w-3xl space-y-4 mb-6 lg:mb-8">
+          <div className="hidden lg:block">
+            <h1 className="font-display text-3xl font-bold text-ink tracking-tight">
+              Search Contests &amp; Battles
+            </h1>
+            <p className="text-sm text-muted mt-1">
+              Explore live photography contests, 1v1 duels, and archived winners.
+            </p>
+          </div>
+
+          <div className="relative">
+            <Search
+              size={18}
+              className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-muted"
+            />
+            <input
+              id="search-input"
+              type="search"
+              placeholder="Search by title, category, or description..."
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              autoFocus
+              className="w-full h-12 sm:h-13 rounded-2xl bg-surface border border-line pl-11 pr-11 text-sm sm:text-base text-ink placeholder:text-faint focus:outline-none focus:border-accent transition-colors"
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={handleClear}
+                aria-label="Clear search"
+                className="absolute right-3 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-surface-2 hover:bg-line text-muted hover:text-ink flex items-center justify-center transition-colors"
+              >
+                <X size={14} strokeWidth={2.4} />
+              </button>
             )}
-          </Link>
-        </div>
-      </header>
+          </div>
 
-      {/* ── Search Input ── */}
-      <div style={{ marginBottom: '24px', position: 'relative' }}>
-        <div style={{
-          position: 'absolute', left: '16px', top: '50%', transform: 'translateY(-50%)',
-          color: '#646464', pointerEvents: 'none', zIndex: 1,
-        }}>
-          <Search size={18} strokeWidth={2} />
-        </div>
-        <input
-          id="search-input"
-          className="input"
-          type="text"
-          placeholder="Search by title or description..."
-          value={query}
-          onChange={handleChange}
-          style={{
-            paddingLeft: '46px', paddingRight: '16px', fontSize: '15px', height: '52px',
-            backgroundColor: '#141414', borderColor: '#333333', color: '#F9F9F9',
-          }}
-          autoFocus
-        />
-        {query && (
-          <button
-            onClick={() => { setQuery(''); setResults([]); setSearched(false); }}
-            style={{
-              position: 'absolute', right: '14px', top: '50%', transform: 'translateY(-50%)',
-              background: '#333333', border: 'none', borderRadius: '6px',
-              width: '24px', height: '24px', cursor: 'pointer', color: '#F9F9F9',
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-            }}
-          >
-            <X size={14} strokeWidth={2.5} />
-          </button>
-        )}
-      </div>
-
-      {/* Results */}
-      {loading ? (
-        <SearchResultsSkeleton count={4} />
-      ) : searched && results.length === 0 ? (
-        <div style={{
-          padding: '56px 40px', textAlign: 'center', borderRadius: '24px',
-          background: '#141414', border: '1px solid #333333',
-        }}>
-          <div style={{ fontSize: '40px', marginBottom: '12px' }}>🔍</div>
-          <h3 style={{ fontSize: '18px', fontWeight: '700', color: '#F9F9F9', marginBottom: '8px' }}>
-            No results found for &quot;{query}&quot;
-          </h3>
-          <p style={{ fontSize: '13px', color: '#646464' }}>
-            Try different keywords or check spelling
-          </p>
-        </div>
-      ) : results.length > 0 ? (
-        <div>
-          <p style={{ fontSize: '12px', color: '#646464', marginBottom: '14px', fontWeight: '600' }}>
-            Results found: {results.length}
-          </p>
-          <div style={{ display: 'grid', gap: '10px' }}>
-            {results.map((contest) => {
-              const typeConf = TYPE_CONFIG[contest.type] ?? TYPE_CONFIG.standard;
+          {/* Interactive Format Filters */}
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
+            {FORMAT_FILTERS.map((fmt) => {
+              const isActive = selectedType === fmt.id;
               return (
-                <Link
-                  key={contest.id}
-                  href={`/contest/${contest.id}`}
-                  style={{ textDecoration: 'none' }}
+                <button
+                  key={fmt.id}
+                  type="button"
+                  onClick={() => setSelectedType(fmt.id)}
+                  className={`px-3.5 py-2 rounded-full text-xs font-semibold transition-colors whitespace-nowrap shrink-0 border ${
+                    isActive
+                      ? 'bg-accent text-on-accent border-accent'
+                      : 'bg-surface border-line text-muted hover:text-ink hover:border-line-strong'
+                  }`}
                 >
-                  <div style={{
-                    display: 'flex', alignItems: 'center', gap: '16px',
-                    padding: '16px 20px', borderRadius: '16px',
-                    background: '#141414',
-                    border: '1px solid #333333',
-                    cursor: 'pointer', transition: 'all 0.15s',
-                  }}
-                    onMouseEnter={e => {
-                      (e.currentTarget as HTMLDivElement).style.borderColor = '#484848';
-                      (e.currentTarget as HTMLDivElement).style.background = '#1c1c1c';
-                    }}
-                    onMouseLeave={e => {
-                      (e.currentTarget as HTMLDivElement).style.borderColor = '#333333';
-                      (e.currentTarget as HTMLDivElement).style.background = '#141414';
-                    }}
-                  >
-                    {/* Cover thumbnail or Type icon */}
-                    <div style={{
-                      width: '44px', height: '44px', borderRadius: '12px', flexShrink: 0,
-                      overflow: 'hidden', position: 'relative',
-                      background: typeConf.bg, border: `1px solid ${typeConf.border}`,
-                      display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    }}>
-                      {contest.cover_url ? (
-                        <LazyImage
-                          src={contest.cover_url}
-                          alt={contest.title}
-                          fill
-                          className="object-cover"
-                          fallbackText={contest.title}
-                        />
-                      ) : (
-                        <Star size={18} strokeWidth={2} color={typeConf.color} />
-                      )}
-                    </div>
-
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '3px' }}>
-                        <span style={{
-                          fontSize: '10px', fontWeight: '800', letterSpacing: '0.08em',
-                          textTransform: 'uppercase', color: typeConf.color,
-                        }}>
-                          {contest.type}
-                        </span>
-                        {contest.categories && (
-                          <span style={{ fontSize: '11px', color: '#646464' }}>
-                            · {contest.categories.name}
-                          </span>
-                        )}
-                      </div>
-                      <h4 style={{
-                        fontSize: '15px', fontWeight: '700', color: '#F9F9F9',
-                        margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                      }}>
-                        {contest.title}
-                      </h4>
-                      {contest.description && (
-                        <p style={{
-                          fontSize: '12px', color: '#646464', margin: '3px 0 0',
-                          overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                        }}>
-                          {contest.description}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                </Link>
+                  {fmt.label}
+                </button>
               );
             })}
           </div>
         </div>
-      ) : (
-        <div style={{
-          padding: '64px 40px', textAlign: 'center', borderRadius: '24px',
-          background: '#141414', border: '1px solid #333333',
-        }}>
-          <div style={{ fontSize: '36px', marginBottom: '12px' }}>⚡</div>
-          <h3 style={{ fontSize: '17px', fontWeight: '700', color: '#F9F9F9', marginBottom: '6px' }}>
-            Search Contests & Battles
-          </h3>
-          <p style={{ fontSize: '13px', color: '#646464', margin: 0 }}>
-            Enter keywords to search across all active and completed events
-          </p>
+
+        {/* Results Meta */}
+        {!loading && (
+          <div className="flex items-center justify-between mb-4">
+            <p className="text-xs font-medium text-muted">
+              {query.trim()
+                ? `${filteredResults.length} results for "${query.trim()}"`
+                : `Browsing ${filteredResults.length} contests`}
+            </p>
+          </div>
+        )}
+
+        {/* Results Grid */}
+        {loading ? (
+          <SearchResultsSkeleton count={6} />
+        ) : filteredResults.length === 0 ? (
+          <div className="py-16 px-6 text-center rounded-2xl bg-surface border border-line max-w-xl mx-auto">
+            <div className="w-12 h-12 rounded-full bg-surface-2 border border-line flex items-center justify-center mx-auto mb-4 text-accent">
+              <Compass size={22} />
+            </div>
+            <h2 className="font-display text-xl font-bold text-ink">
+              No matching contests found
+            </h2>
+            <p className="text-sm text-muted mt-1.5">
+              Try a broader keyword or switch the format filter to All Formats.
+            </p>
+            {(query || selectedType !== 'all') && (
+              <button
+                type="button"
+                onClick={() => {
+                  handleClear();
+                  setSelectedType('all');
+                }}
+                className="mt-5 px-5 py-2.5 rounded-full bg-surface-2 hover:bg-line text-xs font-semibold text-ink border border-line transition-colors"
+              >
+                Reset search &amp; filters
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 card-gap">
+            {filteredResults.map((contest) => (
+              <Link
+                key={contest.id}
+                href={`/contest/${contest.id}`}
+                className="group rounded-2xl bg-surface border border-line hover:border-line-strong overflow-hidden flex flex-col transition-all"
+              >
+                <div className="relative aspect-[16/10] w-full bg-surface-2 overflow-hidden">
+                  {contest.cover_url ? (
+                    <LazyImage
+                      src={contest.cover_url}
+                      alt={contest.title}
+                      fill
+                      sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 420px"
+                      className="object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                      fallbackText={contest.title}
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center text-accent/60">
+                      <Star size={28} strokeWidth={1.6} />
+                    </div>
+                  )}
+                  <div className="absolute inset-0 bg-gradient-to-t from-bg/70 via-transparent to-transparent pointer-events-none" />
+                </div>
+
+                <div className="p-4 flex-1 flex flex-col justify-between gap-2">
+                  <div>
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-accent">
+                      {TYPE_LABELS[contest.type] || contest.type}
+                      {contest.categories?.name && (
+                        <span className="text-muted font-medium">
+                          {' '}
+                          · {contest.categories.name}
+                        </span>
+                      )}
+                    </p>
+                    <h3 className="font-display text-base sm:text-lg font-bold text-ink mt-1 line-clamp-2 group-hover:text-accent-soft transition-colors">
+                      {contest.title}
+                    </h3>
+                    {contest.description && (
+                      <p className="text-xs sm:text-sm text-muted mt-1 line-clamp-2 leading-relaxed">
+                        {contest.description}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </Link>
+            ))}
+          </div>
+        )}
+      </PageShell>
+    </div>
+  );
+}
+
+export default function SearchPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-bg text-ink p-6">
+          <SearchResultsSkeleton count={6} />
         </div>
-      )}
-    </main>
+      }
+    >
+      <SearchPageContent />
+    </Suspense>
   );
 }

@@ -10,7 +10,7 @@ export interface StatsRowProps {
 
 export function StatsRow({ votesCount, applicationsCount, winsCount }: StatsRowProps) {
   return (
-    <div className="grid grid-cols-3 gap-2.5 my-3.5 w-full" role="region" aria-label="User statistics">
+    <div className="grid grid-cols-3 card-gap my-3 w-full" role="region" aria-label="User statistics">
       {/* Votes */}
       <div className="bg-surface border border-line rounded-lg p-3 text-center flex flex-col items-center justify-center transition-colors">
         <span className="font-display text-[30px] font-bold text-accent tracking-tight tabular-nums leading-none">

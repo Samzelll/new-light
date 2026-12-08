@@ -40,8 +40,8 @@
     --r-lg: 16px;
     --r-xl: 20px;
 
-    --font-display: var(--font-display), 'Lora', Georgia, serif;
-    --font-body: var(--font-body), 'Manrope', ui-sans-serif, system-ui, sans-serif;
+    --font-display: 'Lora', Georgia, serif;
+    --font-body: 'Manrope', ui-sans-serif, system-ui, sans-serif;
 
     --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   }
@@ -136,9 +136,9 @@
   --radius-lg: 16px;
   --radius-xl: 20px;
 
-  --font-display: var(--font-display), 'Lora', Georgia, serif;
-  --font-sans: var(--font-body), 'Manrope', ui-sans-serif, system-ui, sans-serif;
-  --font-body: var(--font-body), 'Manrope', ui-sans-serif, system-ui, sans-serif;
+  --font-display: 'Lora', Georgia, serif;
+  --font-sans: 'Manrope', ui-sans-serif, system-ui, sans-serif;
+  --font-body: 'Manrope', ui-sans-serif, system-ui, sans-serif;
 
   --text-caption: 0.6875rem;
   --text-caption--line-height: 1rem;
@@ -946,11 +946,151 @@ html.overlay-lock body {
 
 :root {
   --header-h: calc(3.5rem + env(safe-area-inset-top, 0px));
+  /* Global spacing tokens: mobile mirrors Feed (4px edge, 6px card gap) */
+  --edge-pad: 0.25rem;
+  --card-gap: 0.375rem;
+}
+
+@media (min-width: 768px) {
+  :root {
+    /* Tablet mirrors Contests (12px edge, 12px card gap) */
+    --edge-pad: 0.75rem;
+    --card-gap: 0.75rem;
+  }
 }
 
 @media (min-width: 1024px) {
   :root {
     --header-h: calc(4rem + env(safe-area-inset-top, 0px));
+    /* Desktop mirrors Contests (16px edge, 12px card gap) */
+    --edge-pad: 1rem;
+    --card-gap: 0.75rem;
+  }
+}
+
+.page-edge-pad {
+  padding-inline: var(--edge-pad);
+}
+
+.card-gap {
+  gap: var(--card-gap);
+}
+
+.stage-pad {
+  padding-inline: var(--edge-pad);
+  padding-top: var(--edge-pad);
+  padding-bottom: max(var(--edge-pad), env(safe-area-inset-bottom, 0px));
+}
+
+/* Feed Stage: 2x2 on mobile portrait -> 4-in-a-row full-bleed on desktop & landscape tablet */
+.feed-stage-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: var(--card-gap);
+}
+
+/* Battle Stage: top/bottom on mobile portrait -> left/right side-by-side on desktop & landscape tablet */
+.battle-stage-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: var(--card-gap);
+}
+
+/* Stage editorial footer: compact right-aligned contest link on mobile portrait -> balanced editorial bar with bottom-right contest title on desktop & landscape tablet */
+.stage-contest-footer {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 0.75rem;
+  flex-shrink: 0;
+  padding-top: 0.375rem;
+  padding-bottom: 0.125rem;
+  padding-inline: 0.125rem;
+  z-index: 30;
+}
+
+.stage-contest-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  max-width: 100%;
+  padding: 0.3rem 0.7rem 0.3rem 0.85rem;
+  border-radius: 9999px;
+  background-color: rgba(28, 25, 23, 0.92);
+  border: 1px solid rgba(46, 41, 36, 0.95);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  transition: background-color 0.18s var(--ease), border-color 0.18s var(--ease), transform 0.18s var(--ease);
+}
+
+.stage-contest-link:hover {
+  background-color: rgba(38, 34, 31, 0.98);
+  border-color: rgba(196, 165, 116, 0.55);
+}
+
+.stage-desktop-only {
+  display: none;
+}
+
+/* Kept as safe no-op utility for any legacy consumer */
+.stage-floating-clearance {
+  padding-bottom: 0;
+}
+
+/* Battle vote percentage readout: crisp symmetrical bottom-right corner on both mobile and desktop */
+.battle-pct-pos {
+  position: absolute;
+  bottom: 0.75rem;
+  right: 0.875rem;
+}
+
+@media (min-width: 1024px), (min-width: 768px) and (orientation: landscape) {
+  .feed-stage-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .battle-stage-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .stage-contest-footer {
+    justify-content: space-between;
+    padding-top: 0.5rem;
+    padding-bottom: 0;
+    padding-inline: 0.125rem;
+  }
+
+  .battle-stage-footer {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    gap: 0.75rem;
+  }
+
+  .stage-contest-link {
+    background-color: rgba(28, 25, 23, 0.88);
+    border-color: rgba(196, 165, 116, 0.34);
+    padding: 0.42rem 0.85rem 0.42rem 1rem;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
+  }
+
+  .stage-contest-link:hover {
+    background-color: rgba(38, 34, 31, 0.98);
+    border-color: rgba(196, 165, 116, 0.72);
+    transform: translateY(-1px);
+  }
+
+  .stage-desktop-only {
+    display: flex;
+  }
+
+  .battle-pct-pos {
+    bottom: 1rem;
+    right: 1.125rem;
   }
 }
 
@@ -980,4 +1120,5 @@ html.overlay-lock body {
   scrollbar-width: thin;
   scrollbar-color: var(--color-line-strong) transparent;
 }
+
 

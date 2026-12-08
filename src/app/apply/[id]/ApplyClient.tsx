@@ -3,24 +3,45 @@
 import React, { useEffect, useState } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import Link from 'next/link';
+import {
+  AlertTriangle,
+  Lock,
+  Upload,
+  X,
+  Check,
+  Image as ImageIcon,
+  Plus,
+} from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { getContestById, Contest } from '@/services/contestService';
 import { submitApplication } from '@/services/participantService';
 import { uploadSubmissionPhoto, getPublicUrl } from '@/services/storageService';
 import { LazyImage } from '@/components/common/LazyImage';
+import { PageHeader } from '@/components/layout/PageHeader';
+import { PageShell } from '@/components/navigation/PageShell';
+
+const INPUT_CLASS =
+  'w-full rounded-xl bg-bg border border-line px-4 py-3 text-sm text-ink placeholder:text-faint focus:outline-none focus:border-accent transition-colors';
+
+const LABEL_CLASS =
+  'block text-xs font-semibold uppercase tracking-wider text-muted mb-1.5';
 
 export default function ApplyClient({ id: propId }: { id?: string }) {
   const routeParams = useParams();
-  const id = (typeof routeParams?.id === 'string' ? routeParams.id : Array.isArray(routeParams?.id) ? routeParams.id[0] : propId) || '';
+  const id =
+    (typeof routeParams?.id === 'string'
+      ? routeParams.id
+      : Array.isArray(routeParams?.id)
+      ? routeParams.id[0]
+      : propId) || '';
 
   const router = useRouter();
-  const { user, isAuthenticated, isInitialized } = useAuth();
+  const { user, profile, isAuthenticated, isInitialized } = useAuth();
 
   const [contest, setContest] = useState<Contest | null>(null);
   const [loadingContest, setLoadingContest] = useState(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
 
-  // Form state
   const [description, setDescription] = useState('');
   const [photoUrlInput, setPhotoUrlInput] = useState('');
   const [uploadedPhotos, setUploadedPhotos] = useState<string[]>([]);
@@ -95,12 +116,9 @@ export default function ApplyClient({ id: propId }: { id?: string }) {
         const { path, error: uploadErr } = await uploadSubmissionPhoto(contest.id, tempId, 0, selectedFile);
         if (uploadErr) {
           console.warn('Storage upload warning:', uploadErr);
-          if (filePreview) {
-            finalPhotos.push(filePreview);
-          }
+          if (filePreview) finalPhotos.push(filePreview);
         } else if (path) {
-          const publicUrl = getPublicUrl('submissions', path);
-          finalPhotos.push(publicUrl);
+          finalPhotos.push(getPublicUrl('submissions', path));
         }
       } else if (filePreview) {
         finalPhotos.push(filePreview);
@@ -139,7 +157,7 @@ export default function ApplyClient({ id: propId }: { id?: string }) {
       } else {
         setFormNotice({
           type: 'success',
-          message: 'Your entry has been submitted and registered successfully!',
+          message: 'Your entry has been submitted and registered successfully.',
         });
         setTimeout(() => {
           router.push(`/contest/${contest.id}`);
@@ -154,246 +172,332 @@ export default function ApplyClient({ id: propId }: { id?: string }) {
 
   if (!isInitialized || loadingContest) {
     return (
-      <main className="max-w-2xl mx-auto p-4 space-y-6 animate-fade-in">
-        <div className="card skeleton h-48" />
-        <div className="card skeleton h-80" />
-      </main>
+      <div className="min-h-screen bg-bg text-ink">
+        <PageHeader title="Submit Entry" backHref="/" />
+        <PageShell size="wide">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+            <div className="lg:col-span-7 h-[460px] rounded-2xl bg-surface border border-line animate-pulse" />
+            <div className="lg:col-span-5 h-72 rounded-2xl bg-surface border border-line animate-pulse" />
+          </div>
+        </PageShell>
+      </div>
     );
   }
 
   if (fetchError || !contest) {
     return (
-      <main className="max-w-xl mx-auto p-4 text-center py-16">
-        <div className="card bg-surface-800 border-surface-700 p-8 space-y-4">
-          <div className="text-4xl text-accent-red">⚠️</div>
-          <h2 className="text-xl font-bold text-white">{fetchError || 'Contest not found'}</h2>
-          <Link href="/" className="btn btn-secondary inline-block">
-            Return to Feed
+      <div className="min-h-screen bg-bg text-ink flex flex-col">
+        <PageHeader title="Submit Entry" backHref="/" />
+        <PageShell size="narrow" className="py-20 text-center space-y-4">
+          <div className="w-14 h-14 rounded-2xl bg-surface border border-line text-danger flex items-center justify-center mx-auto">
+            <AlertTriangle size={24} />
+          </div>
+          <h2 className="font-display text-xl font-bold text-ink">
+            {fetchError || 'Contest not found'}
+          </h2>
+          <Link
+            href="/"
+            className="inline-flex px-5 py-2.5 rounded-full bg-surface-2 hover:bg-line text-ink text-xs font-semibold border border-line transition-colors"
+          >
+            Return to Contests
           </Link>
-        </div>
-      </main>
+        </PageShell>
+      </div>
     );
   }
 
+  const previewCover = filePreview || uploadedPhotos[0] || null;
+  const authorLabel = profile?.display_name || profile?.username || user?.email?.split('@')[0] || 'Creator';
+
   return (
-    <main className="max-w-2xl mx-auto p-4 sm:p-6 space-y-6 animate-fade-in pb-24">
-      {/* Top Breadcrumb */}
-      <div className="flex justify-between items-center text-sm text-gray-400">
-        <Link href={`/contest/${contest.id}`} className="hover:text-white transition-colors">
-          ← Back to {contest.title}
-        </Link>
-        <span className="badge bg-brand-500 text-white font-bold text-xs uppercase px-2.5 py-1">
-          Registration Open
-        </span>
-      </div>
+    <div className="min-h-screen bg-bg text-ink font-sans">
+      <PageHeader title="Submit Entry" backHref={`/contest/${contest.id}`} />
 
-      {/* Header card */}
-      <div className="card bg-surface-800 border-surface-600 p-6 space-y-2">
-        <h1 className="text-2xl font-extrabold text-white">Enter {contest.title}</h1>
-        <p className="text-gray-400 text-sm">
-          Submit your photos and description to participate in this contest.
-        </p>
-      </div>
-
-      {!isAuthenticated ? (
-        <div className="card bg-surface-800 border-surface-600 p-8 text-center space-y-4">
-          <div className="text-4xl">🔒</div>
-          <h3 className="text-lg font-bold text-white">Authentication Required</h3>
-          <p className="text-gray-400 text-sm">
-            Please sign in or create an account to register your entry.
+      <PageShell size="wide">
+        {/* Page Heading */}
+        <div className="mb-6 lg:mb-8">
+          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-accent">
+            Registration Open · {contest.categories?.name || 'Contest Entry'}
           </p>
-          <Link href="/auth" className="btn btn-primary inline-block py-2.5 px-6 font-bold text-sm">
-            Sign In / Register
-          </Link>
+          <h1 className="font-display text-2xl sm:text-3xl font-bold text-ink mt-1">
+            Enter {contest.title}
+          </h1>
+          <p className="text-sm text-muted mt-1">
+            Upload your photography and story to join the community leaderboard.
+          </p>
         </div>
-      ) : (
-        <form onSubmit={handleSubmit} className="card bg-surface-800 border-surface-600 p-6 sm:p-8 space-y-6">
-          {formNotice && (
-            <div
-              className={`p-4 text-sm font-semibold rounded-xl border text-center ${
-                formNotice.type === 'error'
-                  ? 'bg-accent-red/10 border-accent-red/20 text-accent-red'
-                  : 'bg-accent-green/10 border-accent-green/20 text-accent-green'
-              }`}
-            >
-              {formNotice.message}
+
+        {!isAuthenticated ? (
+          <div className="max-w-md mx-auto rounded-2xl bg-surface border border-line p-8 text-center space-y-4">
+            <div className="w-14 h-14 rounded-2xl bg-surface-2 border border-line flex items-center justify-center text-accent mx-auto">
+              <Lock size={24} />
             </div>
-          )}
-
-          {/* Photo upload section */}
-          <div className="space-y-4 border-b border-surface-700 pb-6">
-            <label className="label text-xs uppercase tracking-wider text-gray-400 block font-bold">
-              Entry Photo(s) *
-            </label>
-
-            {/* Selected File / URL Previews */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-              {filePreview && (
-                <div className="relative aspect-square rounded-xl overflow-hidden border-2 border-brand-500 group bg-surface-900">
-                  <LazyImage src={filePreview} alt="Preview" fill className="object-cover" />
-                  <span className="absolute bottom-1 left-1 bg-black/70 text-white text-[10px] font-bold px-1.5 py-0.5 rounded z-10">
-                    Uploaded File
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedFile(null);
-                      setFilePreview(null);
-                    }}
-                    className="absolute top-1 right-1 bg-red-600 text-white w-6 h-6 rounded-full text-xs font-bold flex items-center justify-center shadow z-10"
-                  >
-                    ×
-                  </button>
+            <h2 className="font-display text-xl font-bold text-ink">Sign in required</h2>
+            <p className="text-sm text-muted leading-relaxed">
+              Sign in with your Google account to register your entry in this contest.
+            </p>
+            <Link
+              href="/auth"
+              className="inline-flex w-full justify-center py-3 px-6 rounded-xl bg-accent-solid hover:bg-accent-hover text-white font-semibold text-sm transition-colors"
+            >
+              Sign In
+            </Link>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-12 card-gap lg:gap-8 items-start">
+            {/* Left: Form */}
+            <form
+              onSubmit={handleSubmit}
+              className="lg:col-span-7 rounded-2xl bg-surface border border-line p-5 sm:p-7 space-y-6"
+            >
+              {formNotice && (
+                <div
+                  className={`p-4 text-sm font-medium rounded-xl border ${
+                    formNotice.type === 'error'
+                      ? 'bg-danger/10 border-danger/30 text-danger'
+                      : 'bg-accent/15 border-accent/40 text-accent-soft'
+                  }`}
+                >
+                  {formNotice.message}
                 </div>
               )}
 
-              {uploadedPhotos.map((url, idx) => (
-                <div key={idx} className="relative aspect-square rounded-xl overflow-hidden border border-surface-600 bg-surface-900">
-                  <LazyImage src={url} alt={`Photo ${idx + 1}`} fill className="object-cover" />
-                  <button
-                    type="button"
-                    onClick={() => handleRemovePhoto(idx)}
-                    className="absolute top-1 right-1 bg-red-600 text-white w-6 h-6 rounded-full text-xs font-bold flex items-center justify-center shadow z-10"
-                  >
-                    ×
-                  </button>
+              {/* Photo Upload Section */}
+              <div className="space-y-4 pb-6 border-b border-line">
+                <label className={LABEL_CLASS}>Entry Photo(s) *</label>
+
+                {(filePreview || uploadedPhotos.length > 0) && (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 card-gap">
+                    {filePreview && (
+                      <div className="relative aspect-square rounded-xl overflow-hidden border border-accent bg-bg">
+                        <LazyImage src={filePreview} alt="Uploaded preview" fill className="object-cover" />
+                        <span className="absolute bottom-1.5 left-1.5 bg-scrim text-ink text-[10px] font-semibold px-2 py-0.5 rounded z-10 border border-line">
+                          Uploaded
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedFile(null);
+                            setFilePreview(null);
+                          }}
+                          aria-label="Remove uploaded file"
+                          className="absolute top-1.5 right-1.5 bg-scrim text-ink hover:text-danger w-7 h-7 rounded-full flex items-center justify-center border border-line z-10"
+                        >
+                          <X size={14} />
+                        </button>
+                      </div>
+                    )}
+
+                    {uploadedPhotos.map((url, idx) => (
+                      <div
+                        key={idx}
+                        className="relative aspect-square rounded-xl overflow-hidden border border-line bg-bg"
+                      >
+                        <LazyImage src={url} alt={`Photo ${idx + 1}`} fill className="object-cover" />
+                        <button
+                          type="button"
+                          onClick={() => handleRemovePhoto(idx)}
+                          aria-label={`Remove photo ${idx + 1}`}
+                          className="absolute top-1.5 right-1.5 bg-scrim text-ink hover:text-danger w-7 h-7 rounded-full flex items-center justify-center border border-line z-10"
+                        >
+                          <X size={14} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex flex-col sm:flex-row gap-3">
+                  <label className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-surface-2 hover:bg-line border border-line-strong text-ink text-xs font-semibold cursor-pointer transition-colors shrink-0">
+                    <Upload size={15} className="text-accent" />
+                    <span>Upload from device</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleFileChange}
+                      className="hidden"
+                    />
+                  </label>
+
+                  <div className="flex flex-1 gap-2">
+                    <input
+                      type="url"
+                      placeholder="Or paste direct image URL (https://...)"
+                      value={photoUrlInput}
+                      onChange={(e) => setPhotoUrlInput(e.target.value)}
+                      className={INPUT_CLASS}
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddPhotoUrl}
+                      className="px-4 py-3 rounded-xl bg-surface-2 hover:bg-line border border-line text-ink text-xs font-semibold whitespace-nowrap inline-flex items-center gap-1 transition-colors"
+                    >
+                      <Plus size={14} />
+                      <span>Add</span>
+                    </button>
+                  </div>
                 </div>
-              ))}
-            </div>
+              </div>
 
-            {/* File Input */}
-            <div className="space-y-2">
-              <span className="text-xs text-gray-400 font-semibold block">Option A: Upload Image File</span>
-              <input
-                type="file"
-                accept="image/*"
-                onChange={handleFileChange}
-                className="file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-brand-600 file:text-white hover:file:bg-brand-500 text-xs text-gray-400 cursor-pointer"
-              />
-            </div>
-
-            {/* Or Image URL */}
-            <div className="space-y-2 pt-2">
-              <span className="text-xs text-gray-400 font-semibold block">Option B: Enter Direct Image URL</span>
-              <div className="flex gap-2">
-                <input
-                  type="url"
-                  placeholder="https://images.unsplash.com/photo-..."
-                  value={photoUrlInput}
-                  onChange={(e) => setPhotoUrlInput(e.target.value)}
-                  className="input text-xs"
+              {/* Description */}
+              <div>
+                <label htmlFor="entry-description" className={LABEL_CLASS}>
+                  Entry Title &amp; Story *
+                </label>
+                <textarea
+                  id="entry-description"
+                  placeholder="Share the title, inspiration, camera notes, or story behind your work..."
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  className={`${INPUT_CLASS} resize-none leading-relaxed`}
+                  rows={4}
+                  required
                 />
-                <button
-                  type="button"
-                  onClick={handleAddPhotoUrl}
-                  className="btn btn-secondary text-xs px-4 whitespace-nowrap"
+              </div>
+
+              {/* Social Links */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-line">
+                <div>
+                  <label htmlFor="entry-instagram" className={LABEL_CLASS}>
+                    Instagram Handle (Optional)
+                  </label>
+                  <input
+                    id="entry-instagram"
+                    type="text"
+                    placeholder="@username"
+                    value={instagram}
+                    onChange={(e) => setInstagram(e.target.value)}
+                    className={INPUT_CLASS}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="entry-website" className={LABEL_CLASS}>
+                    Website / Portfolio (Optional)
+                  </label>
+                  <input
+                    id="entry-website"
+                    type="url"
+                    placeholder="https://..."
+                    value={website}
+                    onChange={(e) => setWebsite(e.target.value)}
+                    className={INPUT_CLASS}
+                  />
+                </div>
+              </div>
+
+              {/* Sponsor */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-line">
+                <div>
+                  <label htmlFor="entry-sponsor" className={LABEL_CLASS}>
+                    Sponsor Name (Optional)
+                  </label>
+                  <input
+                    id="entry-sponsor"
+                    type="text"
+                    placeholder="Brand or partner"
+                    value={sponsorName}
+                    onChange={(e) => setSponsorName(e.target.value)}
+                    className={INPUT_CLASS}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="entry-sponsor-url" className={LABEL_CLASS}>
+                    Sponsor Link (Optional)
+                  </label>
+                  <input
+                    id="entry-sponsor-url"
+                    type="url"
+                    placeholder="https://..."
+                    value={sponsorUrl}
+                    onChange={(e) => setSponsorUrl(e.target.value)}
+                    className={INPUT_CLASS}
+                  />
+                </div>
+              </div>
+
+              {/* Tags */}
+              <div className="pt-4 border-t border-line">
+                <label htmlFor="entry-tags" className={LABEL_CLASS}>
+                  Tags (Comma separated, optional)
+                </label>
+                <input
+                  id="entry-tags"
+                  type="text"
+                  placeholder="editorial, portrait, daylight"
+                  value={tagsInput}
+                  onChange={(e) => setTagsInput(e.target.value)}
+                  className={INPUT_CLASS}
+                />
+              </div>
+
+              {/* Actions */}
+              <div className="pt-4 border-t border-line flex items-center justify-end gap-3">
+                <Link
+                  href={`/contest/${contest.id}`}
+                  className="px-5 py-3 rounded-xl bg-surface-2 hover:bg-line text-muted hover:text-ink text-sm font-semibold border border-line transition-colors"
                 >
-                  Add URL
+                  Cancel
+                </Link>
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="px-6 py-3 rounded-xl bg-accent-solid hover:bg-accent-hover disabled:opacity-50 text-white text-sm font-semibold shadow-md transition-all active:scale-[0.99] cursor-pointer"
+                >
+                  {isSubmitting ? 'Submitting...' : 'Submit Entry'}
                 </button>
               </div>
-            </div>
-          </div>
+            </form>
 
-          {/* Entry Description */}
-          <div className="space-y-1">
-            <label className="label text-xs uppercase tracking-wider text-gray-400 block font-bold">
-              Entry Title & Description *
-            </label>
-            <textarea
-              placeholder="Tell us about your entry, inspiration, or caption..."
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              className="input"
-              rows={4}
-              required
-            />
-          </div>
+            {/* Right Sticky: Live Preview & Submission Checklist */}
+            <aside className="lg:col-span-5 lg-sticky space-y-5">
+              <div className="rounded-2xl bg-surface border border-line p-5 space-y-3.5">
+                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted">
+                  Live Entry Preview
+                </p>
 
-          {/* Social Links */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 border-t border-surface-700 pt-6">
-            <div>
-              <label className="label text-xs uppercase tracking-wider text-gray-400 block mb-1">
-                Instagram Handle / URL (Optional)
-              </label>
-              <input
-                type="text"
-                placeholder="@username"
-                value={instagram}
-                onChange={(e) => setInstagram(e.target.value)}
-                className="input"
-              />
-            </div>
-            <div>
-              <label className="label text-xs uppercase tracking-wider text-gray-400 block mb-1">
-                Website / Portfolio (Optional)
-              </label>
-              <input
-                type="url"
-                placeholder="https://..."
-                value={website}
-                onChange={(e) => setWebsite(e.target.value)}
-                className="input"
-              />
-            </div>
-          </div>
+                <div className="relative aspect-[4/3] w-full rounded-xl overflow-hidden bg-bg border border-line">
+                  {previewCover ? (
+                    <>
+                      <LazyImage src={previewCover} alt="Entry preview" fill className="object-cover" />
+                      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#131110]/85 via-[#131110]/45 to-transparent pt-10 px-4 pb-3.5">
+                        <p className="font-display text-base font-bold text-ink truncate">
+                          {authorLabel}
+                        </p>
+                        <p className="text-xs text-ink/80 line-clamp-1 mt-0.5">
+                          {description.trim() || 'Your caption will appear here'}
+                        </p>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="w-full h-full flex flex-col items-center justify-center text-faint gap-2 p-6 text-center">
+                      <ImageIcon size={28} strokeWidth={1.6} />
+                      <span className="text-xs text-muted">
+                        Add a photo to preview how your entry appears in voting
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
 
-          {/* Sponsor */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 border-t border-surface-700 pt-6">
-            <div>
-              <label className="label text-xs uppercase tracking-wider text-gray-400 block mb-1">
-                Sponsor Name (Optional)
-              </label>
-              <input
-                type="text"
-                placeholder="Brand / Sponsor"
-                value={sponsorName}
-                onChange={(e) => setSponsorName(e.target.value)}
-                className="input"
-              />
-            </div>
-            <div>
-              <label className="label text-xs uppercase tracking-wider text-gray-400 block mb-1">
-                Sponsor Link (Optional)
-              </label>
-              <input
-                type="url"
-                placeholder="https://..."
-                value={sponsorUrl}
-                onChange={(e) => setSponsorUrl(e.target.value)}
-                className="input"
-              />
-            </div>
+              <div className="rounded-2xl bg-surface border border-line p-5 space-y-2.5">
+                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted">
+                  Before Submitting
+                </p>
+                {[
+                  'Use high-resolution original photography without watermarks',
+                  'Entries are verified before entering live voting rounds',
+                  'You can track your status anytime in your Profile',
+                ].map((tip) => (
+                  <div key={tip} className="flex items-start gap-2.5 text-xs sm:text-[13px] text-muted">
+                    <Check size={15} className="text-accent shrink-0 mt-0.5" strokeWidth={2.6} />
+                    <span>{tip}</span>
+                  </div>
+                ))}
+              </div>
+            </aside>
           </div>
-
-          {/* Tags */}
-          <div className="border-t border-surface-700 pt-6 space-y-1">
-            <label className="label text-xs uppercase tracking-wider text-gray-400 block font-bold">
-              Tags (Comma separated, optional)
-            </label>
-            <input
-              type="text"
-              placeholder="fashion, summer, streetstyle"
-              value={tagsInput}
-              onChange={(e) => setTagsInput(e.target.value)}
-              className="input"
-            />
-          </div>
-
-          {/* Action Button */}
-          <div className="pt-4 border-t border-surface-700 flex justify-end gap-3">
-            <Link href={`/contest/${contest.id}`} className="btn btn-secondary text-xs px-5 py-2.5">
-              Cancel
-            </Link>
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="btn btn-primary text-xs px-6 py-2.5 font-bold"
-            >
-              {isSubmitting ? 'Submitting Application...' : 'Submit Entry ✨'}
-            </button>
-          </div>
-        </form>
-      )}
-    </main>
+        )}
+      </PageShell>
+    </div>
   );
 }

@@ -2,10 +2,10 @@
 
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import Link from 'next/link';
-import Image from 'next/image';
 import { LazyImage } from '@/components/common/LazyImage';
+import { PageHeader } from '@/components/layout/PageHeader';
+import { PageShell } from '@/components/navigation/PageShell';
 import {
-  ArrowLeft,
   Edit3,
   Snowflake,
   Play,
@@ -15,11 +15,10 @@ import {
   PlusCircle,
   Users,
   Shield,
-  Sparkles,
   AlertTriangle,
-  Clock,
   Layers,
-  ChevronRight,
+  Lock,
+  Trophy,
 } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import {
@@ -29,24 +28,19 @@ import {
 } from '@/constants/permissions';
 import {
   getContests,
-  updateContestStatus,
   toggleFreezeContest,
   toggleHideContest,
   getCategories,
   type Contest,
 } from '@/services/contestService';
 import {
-  getParticipants,
   getPendingParticipantsForAdmin,
   updateParticipantStatus,
 } from '@/services/participantService';
 import {
-  getActiveStageForContest,
   getUnreviewedFraudFlags,
   resolveFraudFlag,
-  saveStageGroupsAndMembers,
 } from '@/services/groupService';
-import { distributeIntoGroups } from '@/utils/groupAlgorithm';
 import { getAllProfilesForAdmin, setUserRole } from '@/services/profileService';
 import { PostProductionModal } from '@/components/admin/PostProductionModal';
 
@@ -54,18 +48,17 @@ export default function AdminPage() {
   const { profile, isInitialized, signInWithGoogle } = useAuth();
 
   const [activeTab, setActiveTab] = useState<'contests' | 'participants' | 'flags' | 'users'>('contests');
-  const [contestFilter, setContestFilter] = useState<'all' | 'active' | 'registration' | 'frozen' | 'hidden' | 'completed'>('all');
+  const [contestFilter, setContestFilter] = useState<
+    'all' | 'active' | 'registration' | 'frozen' | 'hidden' | 'completed'
+  >('all');
 
-  // Lists
   const [contests, setContests] = useState<Contest[]>([]);
   const [categories, setCategories] = useState<any[]>([]);
   const [pendingApplications, setPendingApplications] = useState<any[]>([]);
   const [fraudFlags, setFraudFlags] = useState<any[]>([]);
   const [usersList, setUsersList] = useState<any[]>([]);
 
-  // Post-Production Modal State
   const [editingContest, setEditingContest] = useState<Contest | null>(null);
-
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
   const [adminToast, setAdminToast] = useState<string | null>(null);
@@ -75,42 +68,37 @@ export default function AdminPage() {
     setTimeout(() => setAdminToast(null), 3500);
   };
 
-  const isSuperAdmin = useMemo(() => {
-    return Boolean(profile && checkIsPlatformAdmin(profile.role));
-  }, [profile]);
+  const isSuperAdmin = useMemo(
+    () => Boolean(profile && checkIsPlatformAdmin(profile.role)),
+    [profile]
+  );
 
-  const isCreatorRole = useMemo(() => {
-    return Boolean(profile && checkIsCreator(profile.role));
-  }, [profile]);
+  const isCreatorRole = useMemo(
+    () => Boolean(profile && checkIsCreator(profile.role)),
+    [profile]
+  );
 
-  const hasAccess = useMemo(() => {
-    return Boolean(profile && canAccessAdminDashboard(profile.role));
-  }, [profile]);
+  const hasAccess = useMemo(
+    () => Boolean(profile && canAccessAdminDashboard(profile.role)),
+    [profile]
+  );
 
-  // Loading admin data
   const loadAdminData = useCallback(async () => {
     if (!hasAccess) return;
     setLoading(true);
     try {
-      // 1. Load categories
-      const { data: catData } = await getCategories();
-      if (catData) setCategories(catData);
-
-      // 2. Load all contests (includePausedOrBlocked: true)
-      const { data: cData } = await getContests({ includePausedOrBlocked: true });
-      if (cData) setContests(cData);
-
-      // 3. Load pending participants
-      const { data: pData } = await getPendingParticipantsForAdmin();
-      if (pData) setPendingApplications(pData);
-
-      // 4. Load fraud flags
-      const { data: fData } = await getUnreviewedFraudFlags();
-      if (fData) setFraudFlags(fData);
-
-      // 5. Load users list
-      const { data: uData } = await getAllProfilesForAdmin();
-      if (uData) setUsersList(uData);
+      const [catRes, cRes, pRes, fRes, uRes] = await Promise.all([
+        getCategories(),
+        getContests({ includePausedOrBlocked: true }),
+        getPendingParticipantsForAdmin(),
+        getUnreviewedFraudFlags(),
+        getAllProfilesForAdmin(),
+      ]);
+      if (catRes.data) setCategories(catRes.data);
+      if (cRes.data) setContests(cRes.data);
+      if (pRes.data) setPendingApplications(pRes.data);
+      if (fRes.data) setFraudFlags(fRes.data);
+      if (uRes.data) setUsersList(uRes.data);
     } catch (err) {
       console.error(err);
     } finally {
@@ -124,29 +112,16 @@ export default function AdminPage() {
     }
   }, [isInitialized, hasAccess, loadAdminData]);
 
-  // ── Contest Actions ──
-  const handleUpdateContestStatus = async (contestId: string, status: any) => {
-    setActionLoading(true);
-    const { error } = await updateContestStatus(contestId, status);
-    if (!error) {
-      showToast(`Contest status updated to ${status}`);
-      loadAdminData();
-    } else {
-      showToast(error);
-    }
-    setActionLoading(false);
-  };
-
   const handleToggleFreeze = async (c: Contest) => {
     if (!isSuperAdmin) {
-      showToast('Only Super Administrators can freeze/unfreeze contests.');
+      showToast('Only Super Administrators can freeze or unfreeze contests.');
       return;
     }
     setActionLoading(true);
     const isCurrentlyFrozen = c.status === 'paused';
     const { error, newStatus } = await toggleFreezeContest(c.id, isCurrentlyFrozen);
     if (!error) {
-      showToast(newStatus === 'paused' ? '❄️ Contest frozen (voting paused)' : '▶️ Contest un-frozen');
+      showToast(newStatus === 'paused' ? 'Contest frozen (voting paused)' : 'Contest unfrozen');
       loadAdminData();
     } else {
       showToast(error);
@@ -156,14 +131,14 @@ export default function AdminPage() {
 
   const handleToggleHide = async (c: Contest) => {
     if (!isSuperAdmin) {
-      showToast('Only Super Administrators can hide/unhide contests from public feed.');
+      showToast('Only Super Administrators can hide or unhide contests.');
       return;
     }
     setActionLoading(true);
     const isCurrentlyHidden = c.visibility === 'private';
     const { error, newVisibility } = await toggleHideContest(c.id, isCurrentlyHidden);
     if (!error) {
-      showToast(newVisibility === 'private' ? '👁️‍🗨️ Contest hidden from explore/feed' : '👁️ Contest is now public');
+      showToast(newVisibility === 'private' ? 'Contest hidden from public feed' : 'Contest is now public');
       loadAdminData();
     } else {
       showToast(error);
@@ -171,7 +146,6 @@ export default function AdminPage() {
     setActionLoading(false);
   };
 
-  // Handle participant approval
   const handleReviewApplication = async (participantId: string, status: 'approved' | 'rejected') => {
     setActionLoading(true);
     const { error } = await updateParticipantStatus(participantId, status);
@@ -184,43 +158,11 @@ export default function AdminPage() {
     setActionLoading(false);
   };
 
-  // Form groups algorithm trigger
-  const handleFormGroups = async (contestId: string) => {
-    setActionLoading(true);
-    try {
-      const { data: stage } = await getActiveStageForContest(contestId);
-
-      if (!stage) {
-        showToast('No active stage found. Please create and activate a stage first.');
-        setActionLoading(false);
-        return;
-      }
-
-      const { data: parts } = await getParticipants(contestId, 'approved');
-      if (!parts || parts.length < 2) {
-        showToast('Not enough approved participants to form groups (minimum 2).');
-        setActionLoading(false);
-        return;
-      }
-
-      const participantIds = parts.map((p) => p.id);
-      const groupsList = distributeIntoGroups(participantIds, 6);
-
-      const { error } = await saveStageGroupsAndMembers(contestId, stage.id, groupsList);
-      if (error) {
-        showToast(error);
-      } else {
-        showToast(`Successfully formed ${groupsList.length} groups!`);
-      }
-    } catch (err: any) {
-      showToast(err.message || 'Error forming groups');
-    } finally {
-      setActionLoading(false);
-    }
-  };
-
-  // Handle fraud flag actions
-  const handleResolveFlag = async (flagId: string, action: 'dismissed' | 'disqualified', participantId: string) => {
+  const handleResolveFlag = async (
+    flagId: string,
+    action: 'dismissed' | 'disqualified',
+    participantId: string
+  ) => {
     setActionLoading(true);
     try {
       const { error: flagErr } = await resolveFraudFlag(flagId, action);
@@ -235,7 +177,7 @@ export default function AdminPage() {
         if (partErr) throw new Error(partErr);
       }
 
-      showToast(`Flag resolved as: ${action}`);
+      showToast(`Flag resolved as ${action}`);
       loadAdminData();
     } catch (err: any) {
       showToast(err.message || 'Error resolving flag');
@@ -244,7 +186,6 @@ export default function AdminPage() {
     }
   };
 
-  // Handle user role modification
   const handleUpdateRole = async (userId: string, role: any) => {
     if (!isSuperAdmin) {
       showToast('Only Super Administrators can modify user roles.');
@@ -261,11 +202,9 @@ export default function AdminPage() {
     setActionLoading(false);
   };
 
-  // Filtered contests list
   const displayedContests = useMemo(() => {
     let list = [...contests];
 
-    // If Creator mode, they primarily manage their contests
     if (isCreatorRole && !isSuperAdmin) {
       const myContests = list.filter((c) => c.created_by === profile?.id);
       if (myContests.length > 0) {
@@ -293,448 +232,511 @@ export default function AdminPage() {
 
   if (!isInitialized || (hasAccess && loading)) {
     return (
-      <main className="page-container space-y-8 bg-[#0b0b0d] min-h-screen text-white p-4 sm:p-6">
-        <div className="space-y-4">
-          <div className="h-8 w-48 bg-neutral-800 rounded-lg animate-pulse" />
-          <div className="flex border-b border-neutral-800 gap-4 pb-2">
+      <div className="min-h-screen bg-bg text-ink">
+        <PageHeader title="Studio" backHref="/" />
+        <PageShell size="wide" className="space-y-6">
+          <div className="grid grid-cols-2 lg:grid-cols-4 card-gap">
             {[1, 2, 3, 4].map((i) => (
-              <div key={i} className="h-8 w-28 bg-neutral-800 rounded-md animate-pulse" />
+              <div key={i} className="h-24 rounded-2xl bg-surface border border-line animate-pulse" />
             ))}
           </div>
-        </div>
-        <div className="space-y-4">
-          {[1, 2, 3].map((i) => (
-            <div key={i} className="h-28 bg-neutral-900 border border-neutral-800 rounded-2xl animate-pulse" />
-          ))}
-        </div>
-      </main>
+          <div className="space-y-3">
+            {[1, 2, 3].map((i) => (
+              <div key={i} className="h-28 rounded-2xl bg-surface border border-line animate-pulse" />
+            ))}
+          </div>
+        </PageShell>
+      </div>
     );
   }
 
   if (!hasAccess) {
     return (
-      <main className="page-container flex justify-center items-center py-20 bg-[#0b0b0d] min-h-screen text-white">
-        <div className="text-center max-w-sm bg-[#16161a] border border-neutral-800 rounded-3xl p-8 space-y-4 shadow-2xl">
-          <div className="text-4xl">🛑</div>
-          <h2 className="text-xl font-black text-white">Access Denied</h2>
-          <p className="text-neutral-400 text-xs leading-relaxed">
-            You need Admin or Contest Creator privileges to access the post-production studio.
-          </p>
-          <div className="pt-2 flex flex-col gap-2.5">
-            <button
-              type="button"
-              onClick={() => signInWithGoogle()}
-              className="w-full px-5 py-2.5 rounded-xl bg-[#ff6a2b] hover:bg-[#ff7a3d] text-white font-bold text-xs shadow-lg transition-colors"
-            >
-              Sign in with Admin Google Account
-            </button>
-            <Link
-              href="/"
-              className="w-full px-5 py-2.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-300 font-bold text-xs transition-colors"
-            >
-              Back to Home
-            </Link>
+      <div className="min-h-screen bg-bg text-ink flex flex-col">
+        <PageHeader title="Admin Studio" backHref="/" />
+        <PageShell size="narrow" className="flex-1 flex flex-col items-center justify-center py-20 text-center">
+          <div className="w-full rounded-2xl bg-surface border border-line p-8 space-y-4">
+            <div className="w-14 h-14 rounded-2xl bg-surface-2 border border-line text-danger flex items-center justify-center mx-auto">
+              <Lock size={24} />
+            </div>
+            <h2 className="font-display text-xl font-bold text-ink">Access Restricted</h2>
+            <p className="text-sm text-muted leading-relaxed">
+              You need Admin or Contest Creator privileges to open the post-production studio.
+            </p>
+            <div className="pt-2 flex flex-col gap-2.5">
+              <button
+                type="button"
+                onClick={() => signInWithGoogle()}
+                className="w-full px-5 py-3 rounded-xl bg-accent-solid hover:bg-accent-hover text-white font-semibold text-sm shadow-md transition-colors"
+              >
+                Sign in with Admin Account
+              </button>
+              <Link
+                href="/"
+                className="w-full px-5 py-3 rounded-xl bg-surface-2 hover:bg-line text-muted hover:text-ink font-semibold text-sm border border-line transition-colors"
+              >
+                Back to Contests
+              </Link>
+            </div>
           </div>
-        </div>
-      </main>
+        </PageShell>
+      </div>
     );
   }
 
   return (
-    <main className="page-container space-y-6 animate-fade-in bg-[#0b0b0d] text-[#F9F9F9] min-h-screen p-3 sm:p-6 pb-24 font-sans">
-      {/* Toast Feedback */}
+    <div className="min-h-screen bg-bg text-ink font-sans">
+      <PageHeader
+        title={isSuperAdmin ? 'Admin Studio' : 'Creator Studio'}
+        backHref="/"
+        actions={
+          <Link
+            href="/create"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-accent-solid hover:bg-accent-hover text-white text-xs font-semibold transition-colors whitespace-nowrap"
+          >
+            <PlusCircle size={15} />
+            <span className="hidden sm:inline">Create New</span>
+          </Link>
+        }
+      />
+
       {adminToast && (
-        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-[#ff6a2b] text-white text-xs font-bold shadow-2xl animate-fade-in pointer-events-none">
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-16 lg:top-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-surface-2 border border-accent text-accent text-xs font-semibold shadow-2xl animate-fade-in pointer-events-none whitespace-nowrap"
+        >
           {adminToast}
         </div>
       )}
 
-      {/* ── Top Header ── */}
-      <header className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-neutral-800 gap-4">
-        <div className="flex items-center gap-3">
-          <Link
-            href="/"
-            aria-label="Back to feed"
-            className="w-9 h-9 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-white flex items-center justify-center transition-colors border border-neutral-700 shrink-0"
-          >
-            <ArrowLeft size={18} strokeWidth={2.5} />
-          </Link>
+      <PageShell size="wide" className="space-y-6">
+        {/* Studio Header */}
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
           <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-base sm:text-lg font-black text-white leading-none">
-                {isSuperAdmin ? 'Admin Post-Production Studio' : 'Creator Contest Studio'}
-              </h1>
-              <span
-                className={`text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full ${
-                  isSuperAdmin
-                    ? 'bg-amber-950 text-amber-400 border border-amber-800'
-                    : 'bg-emerald-950 text-emerald-400 border border-emerald-800'
-                }`}
-              >
-                {isSuperAdmin ? '👑 Super Admin' : '🎨 Creator'}
-              </span>
-            </div>
-            <span className="text-[11px] text-neutral-400 mt-0.5 block">
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-accent">
+              {isSuperAdmin ? 'Super Admin Authority' : 'Creator Workspace'}
+            </p>
+            <h1 className="font-display text-2xl sm:text-3xl font-bold text-ink mt-1">
+              {isSuperAdmin ? 'Post-Production Studio' : 'Contest Management'}
+            </h1>
+            <p className="text-xs sm:text-sm text-muted mt-1">
               {isSuperAdmin
-                ? 'Full authority: freeze, hide, edit rules, inspect competitors, adjust deadlines'
-                : 'Manage and update your active contests, works, and photo details'}
-            </span>
+                ? 'Manage live contests, moderate applications, inspect anti-fraud flags, and assign roles.'
+                : 'Review and update your active contests, submissions, and event timelines.'}
+            </p>
           </div>
         </div>
 
-      </header>
+        {/* Overview KPI Strip (2 cols mobile, 4 cols desktop) */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 card-gap">
+          <div className="rounded-2xl bg-surface border border-line p-4">
+            <div className="flex items-center justify-between text-muted">
+              <span className="text-xs font-medium">Total Contests</span>
+              <Layers size={15} className="text-accent" />
+            </div>
+            <p className="font-display text-2xl sm:text-3xl font-bold text-ink mt-2 tabular-nums">
+              {contests.length}
+            </p>
+          </div>
 
-      {/* Tabs Menu */}
-      <div className="flex border-b border-neutral-800 overflow-x-auto no-scrollbar gap-1 sm:gap-2">
-        <button
-          onClick={() => setActiveTab('contests')}
-          className={`py-3 px-3 sm:px-4 text-xs font-bold border-b-2 uppercase tracking-wider transition-colors whitespace-nowrap flex items-center gap-1.5 ${
-            activeTab === 'contests' ? 'border-[#ff6a2b] text-white' : 'border-transparent text-neutral-400 hover:text-white'
-          }`}
-        >
-          <Layers size={14} />
-          <span>Contests & Post-Prod ({contests.length})</span>
-        </button>
+          <div className="rounded-2xl bg-surface border border-line p-4">
+            <div className="flex items-center justify-between text-muted">
+              <span className="text-xs font-medium">Pending Entries</span>
+              <Users size={15} className="text-accent" />
+            </div>
+            <p className="font-display text-2xl sm:text-3xl font-bold text-ink mt-2 tabular-nums">
+              {pendingApplications.length}
+            </p>
+          </div>
 
-        <button
-          onClick={() => setActiveTab('participants')}
-          className={`py-3 px-3 sm:px-4 text-xs font-bold border-b-2 uppercase tracking-wider transition-colors whitespace-nowrap flex items-center gap-1.5 ${
-            activeTab === 'participants' ? 'border-[#ff6a2b] text-white' : 'border-transparent text-neutral-400 hover:text-white'
-          }`}
-        >
-          <Users size={14} />
-          <span>Applications ({pendingApplications.length})</span>
-        </button>
+          <div className="rounded-2xl bg-surface border border-line p-4">
+            <div className="flex items-center justify-between text-muted">
+              <span className="text-xs font-medium">Fraud Flags</span>
+              <AlertTriangle size={15} className={fraudFlags.length > 0 ? 'text-danger' : 'text-accent'} />
+            </div>
+            <p className="font-display text-2xl sm:text-3xl font-bold text-ink mt-2 tabular-nums">
+              {fraudFlags.length}
+            </p>
+          </div>
 
-        <button
-          onClick={() => setActiveTab('flags')}
-          className={`py-3 px-3 sm:px-4 text-xs font-bold border-b-2 uppercase tracking-wider transition-colors whitespace-nowrap flex items-center gap-1.5 ${
-            activeTab === 'flags' ? 'border-[#ff6a2b] text-white' : 'border-transparent text-neutral-400 hover:text-white'
-          }`}
-        >
-          <AlertTriangle size={14} />
-          <span>Anti-Fraud ({fraudFlags.length})</span>
-        </button>
+          <div className="rounded-2xl bg-surface border border-line p-4">
+            <div className="flex items-center justify-between text-muted">
+              <span className="text-xs font-medium">Members</span>
+              <Shield size={15} className="text-accent" />
+            </div>
+            <p className="font-display text-2xl sm:text-3xl font-bold text-ink mt-2 tabular-nums">
+              {usersList.length}
+            </p>
+          </div>
+        </div>
 
-        {isSuperAdmin && (
+        {/* Tabs Menu */}
+        <div className="flex border-b border-line overflow-x-auto scrollbar-none gap-1 sm:gap-2">
           <button
-            onClick={() => setActiveTab('users')}
-            className={`py-3 px-3 sm:px-4 text-xs font-bold border-b-2 uppercase tracking-wider transition-colors whitespace-nowrap flex items-center gap-1.5 ${
-              activeTab === 'users' ? 'border-[#ff6a2b] text-white' : 'border-transparent text-neutral-400 hover:text-white'
+            type="button"
+            onClick={() => setActiveTab('contests')}
+            className={`py-3 px-3 sm:px-4 text-xs sm:text-sm font-semibold border-b-2 transition-colors whitespace-nowrap flex items-center gap-2 ${
+              activeTab === 'contests'
+                ? 'border-accent text-ink'
+                : 'border-transparent text-muted hover:text-ink'
             }`}
           >
-            <Shield size={14} />
-            <span>User Roles ({usersList.length})</span>
+            <Layers size={15} />
+            <span>Contests ({contests.length})</span>
           </button>
-        )}
-      </div>
 
-      {/* ══════════════════════════════════════════════════════════════ */}
-      {/* ── CONTESTS & POST-PRODUCTION TAB ──                           */}
-      {/* ══════════════════════════════════════════════════════════════ */}
-      {activeTab === 'contests' && (
-        <div className="space-y-4">
-          {/* Quick Sub-Filter Badges */}
-          <div className="flex items-center justify-between flex-wrap gap-2">
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1">
-              {[
-                { id: 'all', label: 'All Contests' },
-                { id: 'active', label: 'Active Voting' },
-                { id: 'registration', label: 'Registration' },
-                { id: 'frozen', label: '❄️ Frozen' },
-                { id: 'hidden', label: '👁️‍🗨️ Hidden' },
-                { id: 'completed', label: 'Completed' },
-              ].map((f) => (
-                <button
-                  key={f.id}
-                  onClick={() => setContestFilter(f.id as any)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors whitespace-nowrap border ${
-                    contestFilter === f.id
-                      ? 'bg-[#ff6a2b] text-white border-[#ff6a2b]'
-                      : 'bg-[#16161a] hover:bg-[#202026] text-neutral-400 border-neutral-800'
-                  }`}
-                >
-                  {f.label}
-                </button>
-              ))}
+          <button
+            type="button"
+            onClick={() => setActiveTab('participants')}
+            className={`py-3 px-3 sm:px-4 text-xs sm:text-sm font-semibold border-b-2 transition-colors whitespace-nowrap flex items-center gap-2 ${
+              activeTab === 'participants'
+                ? 'border-accent text-ink'
+                : 'border-transparent text-muted hover:text-ink'
+            }`}
+          >
+            <Users size={15} />
+            <span>Applications ({pendingApplications.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('flags')}
+            className={`py-3 px-3 sm:px-4 text-xs sm:text-sm font-semibold border-b-2 transition-colors whitespace-nowrap flex items-center gap-2 ${
+              activeTab === 'flags'
+                ? 'border-accent text-ink'
+                : 'border-transparent text-muted hover:text-ink'
+            }`}
+          >
+            <AlertTriangle size={15} />
+            <span>Anti-Fraud ({fraudFlags.length})</span>
+          </button>
+
+          {isSuperAdmin && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('users')}
+              className={`py-3 px-3 sm:px-4 text-xs sm:text-sm font-semibold border-b-2 transition-colors whitespace-nowrap flex items-center gap-2 ${
+                activeTab === 'users'
+                  ? 'border-accent text-ink'
+                  : 'border-transparent text-muted hover:text-ink'
+              }`}
+            >
+              <Shield size={15} />
+              <span>User Roles ({usersList.length})</span>
+            </button>
+          )}
+        </div>
+
+        {/* ── TAB 1: CONTESTS ── */}
+        {activeTab === 'contests' && (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between flex-wrap gap-3">
+              <div className="flex items-center gap-2 overflow-x-auto scrollbar-none py-1">
+                {[
+                  { id: 'all', label: 'All Contests' },
+                  { id: 'active', label: 'Active Voting' },
+                  { id: 'registration', label: 'Registration' },
+                  { id: 'frozen', label: 'Frozen' },
+                  { id: 'hidden', label: 'Hidden' },
+                  { id: 'completed', label: 'Completed' },
+                ].map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setContestFilter(f.id as any)}
+                    className={`px-3.5 py-2 rounded-full text-xs font-semibold transition-colors whitespace-nowrap border ${
+                      contestFilter === f.id
+                        ? 'bg-accent text-on-accent border-accent'
+                        : 'bg-surface hover:bg-surface-2 text-muted hover:text-ink border-line'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            <Link
-              href="/create"
-              className="px-3.5 py-1.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-white font-bold text-xs flex items-center gap-1.5 transition-colors border border-neutral-700"
-            >
-              <PlusCircle size={14} />
-              <span>Create New</span>
-            </Link>
-          </div>
+            <div className="grid grid-cols-1 card-gap">
+              {displayedContests.length === 0 ? (
+                <div className="p-10 text-center bg-surface rounded-2xl border border-line text-muted text-sm">
+                  No contests matching the selected filter.
+                </div>
+              ) : (
+                displayedContests.map((c) => {
+                  const isFrozen = c.status === 'paused';
+                  const isHidden = c.visibility === 'private';
 
-          {/* Contests Cards Grid */}
-          <div className="grid grid-cols-1 gap-3">
-            {displayedContests.length === 0 ? (
-              <div className="p-8 text-center bg-[#141418] rounded-2xl border border-neutral-800 text-neutral-400 text-xs">
-                No contests matching the selected filter.
-              </div>
-            ) : (
-              displayedContests.map((c) => {
-                const isFrozen = c.status === 'paused';
-                const isHidden = c.visibility === 'private';
-
-                return (
-                  <div
-                    key={c.id}
-                    className="p-4 sm:p-5 rounded-2xl bg-[#141418] border border-neutral-800/90 hover:border-neutral-700 transition-all flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-lg"
-                  >
-                    {/* Contest Info Left */}
-                    <div className="flex items-start gap-3.5 min-w-0">
-                      {c.cover_url && (
-                        <div className="relative w-16 h-16 sm:w-20 sm:h-20 rounded-xl overflow-hidden bg-black shrink-0 border border-neutral-700">
-                          <LazyImage
-                            src={c.cover_url}
-                            alt={c.title}
-                            fill
-                            className="object-cover"
-                          />
-                        </div>
-                      )}
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5 mb-1">
-                          <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-neutral-800 text-neutral-300">
-                            {c.type}
-                          </span>
-                          <span
-                            className={`text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full ${
-                              c.status === 'active' || (c.status as string) === 'voting'
-                                ? 'bg-emerald-950 text-emerald-400 border border-emerald-800'
-                                : c.status === 'registration'
-                                ? 'bg-blue-950 text-blue-400 border border-blue-800'
-                                : 'bg-neutral-800 text-neutral-400'
-                            }`}
-                          >
-                            {c.status}
-                          </span>
-                          {isFrozen && (
-                            <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-blue-950 text-blue-400 border border-blue-800 flex items-center gap-1">
-                              <Snowflake size={11} />
-                              <span>FROZEN</span>
+                  return (
+                    <div
+                      key={c.id}
+                      className="p-4 sm:p-5 rounded-2xl bg-surface border border-line hover:border-line-strong transition-colors flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                    >
+                      <div className="flex items-start gap-4 min-w-0">
+                        {c.cover_url && (
+                          <div className="relative w-16 h-16 sm:w-20 sm:h-20 rounded-xl overflow-hidden bg-bg shrink-0 border border-line">
+                            <LazyImage src={c.cover_url} alt={c.title} fill className="object-cover" />
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold uppercase tracking-wider mb-1">
+                            <span className="text-accent">{c.type}</span>
+                            <span className="text-faint">·</span>
+                            <span
+                              className={
+                                c.status === 'active' || (c.status as string) === 'voting'
+                                  ? 'text-accent-soft'
+                                  : c.status === 'registration'
+                                  ? 'text-side-b'
+                                  : 'text-muted'
+                              }
+                            >
+                              {c.status}
                             </span>
-                          )}
-                          {isHidden && (
-                            <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-950 text-amber-400 border border-amber-800 flex items-center gap-1">
-                              <EyeOff size={11} />
-                              <span>HIDDEN</span>
+                            {isFrozen && (
+                              <>
+                                <span className="text-faint">·</span>
+                                <span className="text-side-b inline-flex items-center gap-1">
+                                  <Snowflake size={11} />
+                                  Frozen
+                                </span>
+                              </>
+                            )}
+                            {isHidden && (
+                              <>
+                                <span className="text-faint">·</span>
+                                <span className="text-danger inline-flex items-center gap-1">
+                                  <EyeOff size={11} />
+                                  Hidden
+                                </span>
+                              </>
+                            )}
+                          </div>
+
+                          <h3 className="font-display text-base sm:text-lg font-bold text-ink truncate">
+                            {c.title}
+                          </h3>
+                          <p className="text-xs sm:text-sm text-muted truncate mt-0.5">
+                            {c.description || 'No description provided'}
+                          </p>
+
+                          <div className="flex flex-wrap items-center gap-3 mt-2 text-xs text-faint">
+                            <span>
+                              Deadline:{' '}
+                              {c.voting_end ? new Date(c.voting_end).toLocaleDateString() : 'Ongoing'}
                             </span>
-                          )}
-                        </div>
-
-                        <h3 className="text-sm sm:text-base font-bold text-white truncate">{c.title}</h3>
-                        <p className="text-xs text-neutral-400 truncate mt-0.5">
-                          {c.description || 'No description provided'}
-                        </p>
-
-                        <div className="flex items-center gap-3 mt-2 text-[11px] text-neutral-500">
-                          <span>Deadline: {c.voting_end ? new Date(c.voting_end).toLocaleDateString() : 'None'}</span>
-                          {c.prize && <span className="text-amber-400/90 font-semibold">🏆 {c.prize}</span>}
+                            {c.prize && (
+                              <span className="text-accent-soft font-semibold inline-flex items-center gap-1">
+                                <Trophy size={12} />
+                                {c.prize}
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
-                    </div>
 
-                    {/* Action Buttons Right */}
-                    <div className="flex flex-wrap items-center gap-2 shrink-0 self-end md:self-center">
-                      {/* 1. Full Post-Production & Edit button */}
-                      <button
-                        type="button"
-                        onClick={() => setEditingContest(c)}
-                        className="px-3.5 py-2 rounded-xl bg-[#ff6a2b] hover:bg-[#ff7a3d] text-white font-bold text-xs flex items-center gap-1.5 shadow-md shadow-[#ff6a2b]/20 transition-all active:scale-95"
-                      >
-                        <Edit3 size={13} />
-                        <span>Post-Production</span>
-                      </button>
-
-                      {/* 2. Freeze Toggle (Super Admin Only) */}
-                      {isSuperAdmin && (
+                      <div className="flex flex-wrap items-center gap-2 shrink-0 self-end lg:self-center">
                         <button
                           type="button"
-                          disabled={actionLoading}
-                          onClick={() => handleToggleFreeze(c)}
-                          className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1 border transition-colors ${
-                            isFrozen
-                              ? 'bg-blue-600 hover:bg-blue-500 text-white border-blue-500'
-                              : 'bg-neutral-800 hover:bg-neutral-700 text-neutral-300 border-neutral-700'
-                          }`}
-                          title={isFrozen ? 'Unfreeze voting' : 'Freeze contest immediately'}
+                          onClick={() => setEditingContest(c)}
+                          className="px-4 py-2 rounded-xl bg-accent-solid hover:bg-accent-hover text-white font-semibold text-xs flex items-center gap-1.5 transition-all active:scale-95"
                         >
-                          {isFrozen ? <Play size={13} /> : <Snowflake size={13} />}
-                          <span>{isFrozen ? 'Unfreeze' : 'Freeze'}</span>
+                          <Edit3 size={13} />
+                          <span>Post-Production</span>
                         </button>
-                      )}
 
-                      {/* 3. Hide Toggle (Super Admin Only) */}
-                      {isSuperAdmin && (
-                        <button
-                          type="button"
-                          disabled={actionLoading}
-                          onClick={() => handleToggleHide(c)}
-                          className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1 border transition-colors ${
-                            isHidden
-                              ? 'bg-amber-600 hover:bg-amber-500 text-white border-amber-500'
-                              : 'bg-neutral-800 hover:bg-neutral-700 text-neutral-300 border-neutral-700'
-                          }`}
-                          title={isHidden ? 'Make public on explore feed' : 'Hide from explore feed'}
+                        {isSuperAdmin && (
+                          <button
+                            type="button"
+                            disabled={actionLoading}
+                            onClick={() => handleToggleFreeze(c)}
+                            className={`px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition-colors ${
+                              isFrozen
+                                ? 'bg-side-b/20 text-side-b border-side-b/50'
+                                : 'bg-surface-2 hover:bg-line text-muted hover:text-ink border-line'
+                            }`}
+                          >
+                            {isFrozen ? <Play size={13} /> : <Snowflake size={13} />}
+                            <span>{isFrozen ? 'Unfreeze' : 'Freeze'}</span>
+                          </button>
+                        )}
+
+                        {isSuperAdmin && (
+                          <button
+                            type="button"
+                            disabled={actionLoading}
+                            onClick={() => handleToggleHide(c)}
+                            aria-label={isHidden ? 'Make public' : 'Hide contest'}
+                            className={`w-9 h-9 rounded-xl text-xs font-semibold flex items-center justify-center border transition-colors ${
+                              isHidden
+                                ? 'bg-accent/20 text-accent border-accent/50'
+                                : 'bg-surface-2 hover:bg-line text-muted hover:text-ink border-line'
+                            }`}
+                            title={isHidden ? 'Make public' : 'Hide from feed'}
+                          >
+                            {isHidden ? <Eye size={14} /> : <EyeOff size={14} />}
+                          </button>
+                        )}
+
+                        <Link
+                          href={`/contest/${c.id}`}
+                          aria-label="Open contest page"
+                          className="w-9 h-9 rounded-xl bg-surface-2 hover:bg-line text-muted hover:text-ink flex items-center justify-center transition-colors border border-line"
+                          title="Open contest page"
                         >
-                          {isHidden ? <Eye size={13} /> : <EyeOff size={13} />}
-                        </button>
-                      )}
-
-                      {/* 4. Public Page Jump */}
-                      <Link
-                        href={`/contest/${c.id}`}
-                        target="_blank"
-                        className="w-8 h-8 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-300 hover:text-white flex items-center justify-center transition-colors border border-neutral-700"
-                        title="View public contest page"
-                      >
-                        <ExternalLink size={14} />
-                      </Link>
+                          <ExternalLink size={14} />
+                        </Link>
+                      </div>
                     </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* ══════════════════════════════════════════════════════════════ */}
-      {/* ── PARTICIPANTS APPLICATIONS TAB ──                            */}
-      {/* ══════════════════════════════════════════════════════════════ */}
-      {activeTab === 'participants' && (
-        <div className="space-y-4">
-          <h3 className="text-base font-bold text-white">Pending Applications ({pendingApplications.length})</h3>
-
-          {pendingApplications.length === 0 ? (
-            <div className="text-center py-10 bg-[#141418] border border-neutral-800 rounded-2xl">
-              <p className="text-neutral-400 text-xs">No applications pending review.</p>
+                  );
+                })
+              )}
             </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-4">
-              {pendingApplications.map((app) => {
-                const name = app.profiles?.display_name || app.profiles?.username || 'Anonymous';
-                const image = app.submission_data?.photos?.[0];
+          </div>
+        )}
 
-                return (
-                  <div key={app.id} className="bg-[#141418] border border-neutral-800 p-4 sm:p-5 rounded-2xl flex flex-col md:flex-row gap-4">
-                    <div className="w-full md:w-44 aspect-video bg-neutral-900 overflow-hidden rounded-xl border border-neutral-800 relative">
-                      {image ? (
-                        <LazyImage src={image} alt="Application" fill className="object-cover" />
-                      ) : (
-                        <div className="h-full flex items-center justify-center text-xs text-neutral-600">No media</div>
-                      )}
-                    </div>
+        {/* ── TAB 2: PENDING APPLICATIONS ── */}
+        {activeTab === 'participants' && (
+          <div className="space-y-4">
+            {pendingApplications.length === 0 ? (
+              <div className="text-center py-12 bg-surface border border-line rounded-2xl">
+                <p className="text-muted text-sm">No applications pending review.</p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 xl:grid-cols-2 card-gap">
+                {pendingApplications.map((app) => {
+                  const name = app.profiles?.display_name || app.profiles?.username || 'Anonymous';
+                  const image = app.submission_data?.photos?.[0];
 
-                    <div className="flex-1 flex flex-col justify-between">
-                      <div>
-                        <h4 className="font-bold text-white text-sm sm:text-base">{name}</h4>
-                        <span className="text-[11px] text-neutral-400 block mt-0.5">Applied to: {app.contests?.title}</span>
-                        {app.submission_data?.description && (
-                          <p className="text-neutral-300 text-xs mt-2 leading-relaxed">{app.submission_data.description}</p>
+                  return (
+                    <div
+                      key={app.id}
+                      className="bg-surface border border-line p-4 sm:p-5 rounded-2xl flex flex-col sm:flex-row gap-4"
+                    >
+                      <div className="w-full sm:w-40 aspect-video sm:aspect-square bg-bg overflow-hidden rounded-xl border border-line relative shrink-0">
+                        {image ? (
+                          <LazyImage src={image} alt="Application" fill className="object-cover" />
+                        ) : (
+                          <div className="h-full flex items-center justify-center text-xs text-faint">
+                            No media
+                          </div>
                         )}
                       </div>
 
-                      <div className="flex gap-2.5 mt-4 justify-end">
+                      <div className="flex-1 flex flex-col justify-between min-w-0">
+                        <div>
+                          <h4 className="font-display font-bold text-ink text-base truncate">{name}</h4>
+                          <span className="text-xs text-accent block mt-0.5 truncate">
+                            {app.contests?.title}
+                          </span>
+                          {app.submission_data?.description && (
+                            <p className="text-muted text-xs sm:text-sm mt-2 leading-relaxed line-clamp-3">
+                              {app.submission_data.description}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex gap-2.5 mt-4 justify-end">
+                          <button
+                            type="button"
+                            onClick={() => handleReviewApplication(app.id, 'rejected')}
+                            className="px-4 py-2 rounded-xl bg-surface-2 hover:bg-line text-muted hover:text-ink text-xs font-semibold border border-line transition-colors"
+                            disabled={actionLoading}
+                          >
+                            Reject
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleReviewApplication(app.id, 'approved')}
+                            className="px-4 py-2 rounded-xl bg-accent-solid hover:bg-accent-hover text-white text-xs font-semibold transition-colors"
+                            disabled={actionLoading}
+                          >
+                            Approve
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ── TAB 3: ANTI-FRAUD ── */}
+        {activeTab === 'flags' && (
+          <div className="space-y-4">
+            {fraudFlags.length === 0 ? (
+              <div className="text-center py-12 bg-surface border border-line rounded-2xl">
+                <p className="text-muted text-sm">No suspicious activity reported.</p>
+              </div>
+            ) : (
+              <div className="flex flex-col card-gap">
+                {fraudFlags.map((flag) => {
+                  const pName = flag.participants?.profiles?.username || 'Anonymous';
+                  return (
+                    <div
+                      key={flag.id}
+                      className="bg-surface border border-line p-4 sm:p-5 rounded-2xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4"
+                    >
+                      <div>
+                        <p className="text-xs font-semibold uppercase tracking-wider text-danger">
+                          {flag.severity} Severity · <span className="text-muted">{flag.flag_type}</span>
+                        </p>
+                        <h4 className="font-display font-bold text-ink text-base mt-1">
+                          Suspected Participant: @{pName}
+                        </h4>
+                      </div>
+
+                      <div className="flex gap-2 shrink-0">
                         <button
-                          onClick={() => handleReviewApplication(app.id, 'rejected')}
-                          className="px-4 py-2 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-300 text-xs font-bold transition-colors"
+                          type="button"
+                          onClick={() => handleResolveFlag(flag.id, 'dismissed', flag.participant_id)}
+                          className="px-4 py-2 rounded-xl bg-surface-2 hover:bg-line text-xs font-semibold text-ink border border-line"
                           disabled={actionLoading}
                         >
-                          Reject
+                          Dismiss
                         </button>
                         <button
-                          onClick={() => handleReviewApplication(app.id, 'approved')}
-                          className="px-4 py-2 rounded-xl bg-[#ff6a2b] hover:bg-[#ff7a3d] text-white text-xs font-bold transition-colors shadow"
+                          type="button"
+                          onClick={() => handleResolveFlag(flag.id, 'disqualified', flag.participant_id)}
+                          className="px-4 py-2 rounded-xl bg-danger/15 hover:bg-danger/25 text-xs font-semibold text-danger border border-danger/40"
                           disabled={actionLoading}
                         >
-                          Approve
+                          Disqualify
                         </button>
                       </div>
                     </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
 
-      {/* ══════════════════════════════════════════════════════════════ */}
-      {/* ── ANTI-FRAUD TAB ──                                           */}
-      {/* ══════════════════════════════════════════════════════════════ */}
-      {activeTab === 'flags' && (
-        <div className="space-y-4">
-          <h3 className="text-base font-bold text-white">Anti-Fraud Logs ({fraudFlags.length})</h3>
-
-          {fraudFlags.length === 0 ? (
-            <div className="text-center py-10 bg-[#141418] border border-neutral-800 rounded-2xl">
-              <p className="text-neutral-400 text-xs">No suspicious activity reported.</p>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {fraudFlags.map((flag) => {
-                const pName = flag.participants?.profiles?.username || 'Anonymous';
-
-                return (
-                  <div key={flag.id} className="bg-[#141418] border border-neutral-800 p-4 sm:p-5 rounded-2xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-red-950 text-red-400 border border-red-800">
-                          {flag.severity} Severity
-                        </span>
-                        <span className="text-xs text-neutral-400 font-semibold">{flag.flag_type}</span>
-                      </div>
-                      <h4 className="font-bold text-white text-sm mt-1.5">Suspected Participant: @{pName}</h4>
-                    </div>
-
-                    <div className="flex gap-2">
-                      <button
-                        onClick={() => handleResolveFlag(flag.id, 'dismissed', flag.participant_id)}
-                        className="px-3.5 py-2 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-xs font-bold text-white"
-                        disabled={actionLoading}
-                      >
-                        Dismiss
-                      </button>
-                      <button
-                        onClick={() => handleResolveFlag(flag.id, 'disqualified', flag.participant_id)}
-                        className="px-3.5 py-2 rounded-xl bg-red-950 hover:bg-red-900 text-xs font-bold text-red-300 border border-red-800"
-                        disabled={actionLoading}
-                      >
-                        Disqualify
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* ══════════════════════════════════════════════════════════════ */}
-      {/* ── USER ROLES TAB (SUPER ADMIN ONLY) ──                        */}
-      {/* ══════════════════════════════════════════════════════════════ */}
-      {activeTab === 'users' && isSuperAdmin && (
-        <div className="space-y-4">
-          <h3 className="text-base font-bold text-white">Platform Role Control</h3>
-          <div className="space-y-2.5">
+        {/* ── TAB 4: USER ROLES ── */}
+        {activeTab === 'users' && isSuperAdmin && (
+          <div className="grid grid-cols-1 md:grid-cols-2 card-gap">
             {usersList.map((u) => (
-              <div key={u.id} className="bg-[#141418] border border-neutral-800 p-4 rounded-2xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-                <div>
-                  <h4 className="font-bold text-white text-sm">{u.display_name || u.username || 'Anonymous User'}</h4>
-                  <span className="text-xs text-neutral-500 font-medium">Role: <strong className="text-neutral-300 uppercase">{u.role}</strong></span>
+              <div
+                key={u.id}
+                className="bg-surface border border-line p-4 rounded-2xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3"
+              >
+                <div className="min-w-0">
+                  <h4 className="font-display font-bold text-ink text-sm sm:text-base truncate">
+                    {u.display_name || u.username || 'Anonymous User'}
+                  </h4>
+                  <span className="text-xs text-muted">
+                    Role: <strong className="text-accent uppercase">{u.role}</strong>
+                  </span>
                 </div>
 
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-2 shrink-0">
                   {u.role !== 'admin' && (
                     <button
+                      type="button"
                       onClick={() => handleUpdateRole(u.id, 'admin')}
-                      className="px-3 py-1.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-xs font-bold text-amber-400 border border-neutral-700"
+                      className="px-3 py-1.5 rounded-lg bg-surface-2 hover:bg-line text-xs font-semibold text-accent border border-line"
                       disabled={actionLoading}
                     >
                       Make Admin
@@ -742,8 +744,9 @@ export default function AdminPage() {
                   )}
                   {u.role !== 'creator' && (
                     <button
+                      type="button"
                       onClick={() => handleUpdateRole(u.id, 'creator')}
-                      className="px-3 py-1.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-xs font-bold text-emerald-400 border border-neutral-700"
+                      className="px-3 py-1.5 rounded-lg bg-surface-2 hover:bg-line text-xs font-semibold text-side-b border border-line"
                       disabled={actionLoading}
                     >
                       Make Creator
@@ -751,8 +754,9 @@ export default function AdminPage() {
                   )}
                   {u.role !== 'user' && (
                     <button
+                      type="button"
                       onClick={() => handleUpdateRole(u.id, 'user')}
-                      className="px-3 py-1.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-xs font-bold text-neutral-400 hover:text-white"
+                      className="px-3 py-1.5 rounded-lg bg-surface-2 hover:bg-line text-xs font-semibold text-muted hover:text-ink border border-line"
                       disabled={actionLoading}
                     >
                       Reset to User
@@ -762,10 +766,9 @@ export default function AdminPage() {
               </div>
             ))}
           </div>
-        </div>
-      )}
+        )}
+      </PageShell>
 
-      {/* ── Post-Production Modal ── */}
       {editingContest && (
         <PostProductionModal
           isOpen={!!editingContest}
@@ -776,13 +779,12 @@ export default function AdminPage() {
           isCreator={isCreatorRole}
           onSaved={() => {
             loadAdminData();
-            // Refresh currently editing contest data
             const updated = contests.find((x) => x.id === editingContest.id);
             if (updated) setEditingContest(updated);
           }}
           showToast={showToast}
         />
       )}
-    </main>
+    </div>
   );
 }

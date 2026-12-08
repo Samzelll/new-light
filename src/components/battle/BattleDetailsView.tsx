@@ -1,24 +1,14 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
-import Link from 'next/link';
+import { Share2, Bookmark, Clock, ChevronRight } from 'lucide-react';
+import { PageHeader } from '@/components/layout/PageHeader';
 import {
-  ArrowLeft,
-  Share2,
-  Bookmark,
-  Swords,
-  Maximize2,
-  Check,
-  Trophy,
-  X,
-  ChevronLeft,
-  ChevronRight,
-  ZoomIn,
-  ZoomOut,
-} from 'lucide-react';
-import { BattleVoteView } from '@/components/contest/BattleVoteView';
+  BattleParticipantModal,
+  BattleParticipantModalProps,
+} from '@/components/battle/BattleParticipantModal';
 import {
   BattleContest,
   BattleCompetitor,
@@ -27,6 +17,12 @@ import {
   getPersistedBattleVotes,
   cancelBattleVote,
 } from '@/services/battleDataService';
+import {
+  subscribeToContest,
+  unsubscribeFromContest,
+  getMySubscriptions,
+  isContestSavedLocally,
+} from '@/services/contestService';
 import { resolveImageUrl, shouldBeUnoptimized } from '@/services/storageService';
 import { HAPTIC, haptic } from '@/perf/haptics';
 
@@ -35,41 +31,93 @@ export interface BattleDetailsViewProps {
   onBack?: () => void;
 }
 
+function formatBattleDuration(battle: BattleContest): { primary: string; secondary?: string } {
+  const now = Date.now();
+
+  if (battle.votingEnd) {
+    const endMs = new Date(battle.votingEnd).getTime();
+    if (!Number.isNaN(endMs)) {
+      const diffMs = endMs - now;
+      if (diffMs <= 0) {
+        return {
+          primary: 'Completed',
+          secondary: new Date(endMs).toLocaleDateString('en-US', {
+            month: 'short',
+            day: 'numeric',
+          }),
+        };
+      }
+      const totalHours = Math.floor(diffMs / (1000 * 60 * 60));
+      const days = Math.floor(totalHours / 24);
+      const hours = totalHours % 24;
+      const endDate = new Date(endMs).toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+      });
+      if (days >= 1) {
+        return {
+          primary: `${days}d ${hours}h left`,
+          secondary: `Ends ${endDate}`,
+        };
+      }
+      return {
+        primary: `${Math.max(1, hours)}h left`,
+        secondary: `Ends ${endDate}`,
+      };
+    }
+  }
+
+  if (battle.createdAt) {
+    const startMs = new Date(battle.createdAt).getTime();
+    if (!Number.isNaN(startMs)) {
+      const started = new Date(startMs).toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+      });
+      return { primary: 'Ongoing', secondary: `Active since ${started}` };
+    }
+  }
+
+  return { primary: 'Ongoing', secondary: 'Open voting' };
+}
+
 export function BattleDetailsView({ battleId, onBack }: BattleDetailsViewProps) {
   const router = useRouter();
 
   const [battle, setBattle] = useState<BattleContest | null>(null);
   const [loading, setLoading] = useState(true);
   const [selectedCompetitorId, setSelectedCompetitorId] = useState<string | null>(null);
-  const [isSubscribed, setIsSubscribed] = useState(false);
-  const [showArenaView, setShowArenaView] = useState(false);
+  const [isSaved, setIsSaved] = useState(false);
+  const [savingToggle, setSavingToggle] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-
-  // Direct Fullscreen Photo Viewer state (no intermediate page)
-  const [fullscreenViewer, setFullscreenViewer] = useState<{
-    competitor: BattleCompetitor;
-    photoIndex: number;
-  } | null>(null);
-  const [zoomLevel, setZoomLevel] = useState<1 | 1.5 | 2.5>(1);
-
-  // Swipe gesture tracking for fullscreen viewer
-  const touchStartXRef = useRef<number | null>(null);
+  const [participantModal, setParticipantModal] = useState<BattleParticipantModalProps | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 2400);
   }, []);
 
-  // Load Battle data & persisted vote
   useEffect(() => {
     let mounted = true;
     async function load() {
       setLoading(true);
-      const data = await getBattle(battleId);
-      if (mounted && data) {
+      setIsSaved(isContestSavedLocally(battleId));
+
+      const [data, subsRes] = await Promise.all([
+        getBattle(battleId),
+        getMySubscriptions().catch(() => ({ data: [] as string[], error: null })),
+      ]);
+
+      if (!mounted) return;
+
+      if (subsRes?.data?.includes(battleId)) {
+        setIsSaved(true);
+      }
+
+      if (data) {
         setBattle(data);
         const persisted = getPersistedBattleVotes();
-        const savedVote = persisted[battleId];
+        const savedVote = persisted[battleId] || data.userVotedId;
         if (savedVote) {
           const matched = data.competitors.find((c) => c.id === savedVote);
           if (matched) {
@@ -77,7 +125,7 @@ export function BattleDetailsView({ battleId, onBack }: BattleDetailsViewProps) 
           }
         }
       }
-      if (mounted) setLoading(false);
+      setLoading(false);
     }
     load();
     return () => {
@@ -88,7 +136,11 @@ export function BattleDetailsView({ battleId, onBack }: BattleDetailsViewProps) 
   const comp1 = battle?.competitors[0];
   const comp2 = battle?.competitors[1];
 
-  // Tapping directly on a participant card votes or unvotes
+  const durationInfo = useMemo(
+    () => (battle ? formatBattleDuration(battle) : { primary: 'Ongoing' }),
+    [battle]
+  );
+
   const handleVote = useCallback(
     async (competitorId: string) => {
       if (!battle) return;
@@ -100,101 +152,121 @@ export function BattleDetailsView({ battleId, onBack }: BattleDetailsViewProps) 
 
       if (isCancelling) {
         setSelectedCompetitorId(null);
-        showToast('Голос отменен');
+        showToast('Vote removed');
         cancelBattleVote(battle.id);
       } else {
         setSelectedCompetitorId(competitorId);
-        showToast(`Вы выбрали: ${targetComp.name}`);
+        showToast(`Voted for ${targetComp.name}`);
         await castVote(battle.id, competitorId);
       }
 
-      // Refresh battle numbers
       const updated = await getBattle(battle.id);
       if (updated) setBattle(updated);
     },
     [battle, selectedCompetitorId, showToast]
   );
 
+  const handleToggleSave = useCallback(async () => {
+    if (savingToggle) return;
+    setSavingToggle(true);
+    haptic(HAPTIC.vote);
+    const next = !isSaved;
+    setIsSaved(next);
+
+    try {
+      if (next) {
+        await subscribeToContest(battleId);
+        showToast('Saved to your profile');
+      } else {
+        await unsubscribeFromContest(battleId);
+        showToast('Removed from saved');
+      }
+    } catch {
+      showToast(next ? 'Saved locally' : 'Removed from saved');
+    } finally {
+      setSavingToggle(false);
+    }
+  }, [battleId, isSaved, savingToggle, showToast]);
+
   const handleShare = useCallback(() => {
     const url = typeof window !== 'undefined' ? `${window.location.origin}/contest/${battleId}` : '';
     if (navigator.share) {
-      navigator.share({
-        title: battle?.title || 'Opinion Net Battle',
-        text: `⚔️ Голосуй в баттле: ${comp1?.name} против ${comp2?.name}!`,
-        url,
-      }).catch(() => {});
+      navigator
+        .share({
+          title: battle?.title || 'Opinion Net Battle',
+          text: `Vote in this 1v1 duel: ${comp1?.name} vs ${comp2?.name}`,
+          url,
+        })
+        .catch(() => {});
     } else if (navigator.clipboard) {
       navigator.clipboard.writeText(url);
-      showToast('Ссылка скопирована в буфер обмена!');
+      showToast('Battle link copied');
     }
   }, [battleId, battle?.title, comp1?.name, comp2?.name, showToast]);
 
-  // Keyboard navigation for fullscreen photo viewer
-  useEffect(() => {
-    if (!fullscreenViewer) return;
-    const allPhotos = fullscreenViewer.competitor.photos || [fullscreenViewer.competitor.photoUrl];
+  const openContenderModal = useCallback(
+    (comp: BattleCompetitor, opponent: BattleCompetitor, corner: 'red' | 'blue') => {
+      if (!battle) return;
+      const compPct = Math.round(comp.percentage);
+      const oppPct = 100 - compPct;
+      const authorHandle = comp.author;
 
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setFullscreenViewer(null);
-        setZoomLevel(1);
-      } else if (e.key === 'ArrowLeft' && allPhotos.length > 1) {
-        setFullscreenViewer((prev) =>
-          prev
-            ? {
-                ...prev,
-                photoIndex: prev.photoIndex > 0 ? prev.photoIndex - 1 : allPhotos.length - 1,
-              }
-            : null
-        );
-      } else if (e.key === 'ArrowRight' && allPhotos.length > 1) {
-        setFullscreenViewer((prev) =>
-          prev
-            ? {
-                ...prev,
-                photoIndex: prev.photoIndex < allPhotos.length - 1 ? prev.photoIndex + 1 : 0,
-              }
-            : null
-        );
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [fullscreenViewer]);
-
-  if (showArenaView && battle) {
-    return (
-      <BattleVoteView
-        initialContestId={battle.id}
-        onBack={() => {
-          setShowArenaView(false);
-          getBattle(battle.id).then((b) => b && setBattle(b));
-        }}
-      />
-    );
-  }
+      setParticipantModal({
+        isOpen: true,
+        onClose: () => setParticipantModal(null),
+        photoUrl: comp.photoUrl,
+        photos: comp.photos && comp.photos.length > 0 ? comp.photos : [comp.photoUrl],
+        title: comp.name,
+        author: authorHandle,
+        authorAvatar: comp.authorAvatar,
+        authorBio: comp.authorBio,
+        category: battle.category,
+        corner,
+        opponentName: opponent.name,
+        opponentCorner: corner === 'red' ? 'blue' : 'red',
+        percentage: compPct,
+        opponentPercentage: oppPct,
+        tags: battle.category ? [battle.category] : undefined,
+        socialLinks: authorHandle
+          ? {
+              instagram: `https://instagram.com/${authorHandle.replace('@', '')}`,
+              portfolio: `https://${authorHandle.replace('@', '')}.design`,
+            }
+          : undefined,
+        isSelected: selectedCompetitorId === comp.id,
+        onVote: () => handleVote(comp.id),
+      });
+    },
+    [battle, handleVote, selectedCompetitorId]
+  );
 
   if (loading) {
     return (
-      <main className="min-h-screen bg-bg text-ink p-4 flex flex-col items-center justify-center">
-        <div className="w-10 h-10 rounded-full border-2 border-accent border-t-transparent animate-spin mb-3" />
-        <p className="text-xs text-muted">Загрузка баттла...</p>
-      </main>
+      <div className="min-h-screen bg-bg text-ink flex flex-col">
+        <PageHeader title="Battle" backHref="/?tab=battles" onBack={onBack} />
+        <div className="flex-1 flex flex-col items-center justify-center p-6">
+          <div className="w-10 h-10 rounded-full border-2 border-accent border-t-transparent animate-spin mb-3" />
+          <p className="text-xs text-muted">Loading battle...</p>
+        </div>
+      </div>
     );
   }
 
   if (!battle || !comp1 || !comp2) {
     return (
-      <main className="min-h-screen bg-bg text-ink p-6 flex flex-col items-center justify-center space-y-4">
-        <p className="text-sm text-muted">Баттл не найден или завершён.</p>
-        <button
-          onClick={onBack || (() => router.push('/?tab=battles'))}
-          className="px-5 py-2.5 rounded-full bg-surface-2 hover:bg-line text-xs font-bold text-ink transition-colors"
-        >
-          Вернуться в ленту баттлов
-        </button>
-      </main>
+      <div className="min-h-screen bg-bg text-ink flex flex-col">
+        <PageHeader title="Battle" backHref="/?tab=battles" onBack={onBack} />
+        <main className="flex-1 p-6 flex flex-col items-center justify-center space-y-4 text-center">
+          <p className="text-sm text-muted">Battle not found or has concluded.</p>
+          <button
+            type="button"
+            onClick={onBack || (() => router.push('/?tab=battles'))}
+            className="px-5 py-2.5 rounded-full bg-surface-2 hover:bg-line text-xs font-semibold text-ink transition-colors border border-line"
+          >
+            Return to Battles
+          </button>
+        </main>
+      </div>
     );
   }
 
@@ -202,489 +274,453 @@ export function BattleDetailsView({ battleId, onBack }: BattleDetailsViewProps) 
   const isSelected2 = selectedCompetitorId === comp2.id;
   const hasVoted = Boolean(selectedCompetitorId);
 
-  // Dynamic Percentage Split
   const comp1Percent = Math.round(comp1.percentage);
   const comp2Percent = 100 - comp1Percent;
 
+  const headerActions = (
+    <>
+      <button
+        type="button"
+        onClick={handleShare}
+        aria-label="Share battle"
+        className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-surface text-ink border border-line transition-colors active:scale-95 hover:border-line-strong"
+      >
+        <Share2 size={17} strokeWidth={2.2} />
+      </button>
+
+      <button
+        type="button"
+        onClick={handleToggleSave}
+        disabled={savingToggle}
+        aria-label={isSaved ? 'Remove from saved' : 'Save battle'}
+        className={`grid h-10 w-10 shrink-0 place-items-center rounded-full border transition-colors ${
+          isSaved
+            ? 'bg-accent/15 border-accent text-accent'
+            : 'bg-surface border-line text-ink hover:border-line-strong'
+        }`}
+      >
+        <Bookmark size={17} strokeWidth={2.2} className={isSaved ? 'fill-accent' : ''} />
+      </button>
+    </>
+  );
+
   return (
-    <main className="min-h-screen bg-bg text-ink selection:bg-accent/30 pb-28">
-      {/* Toast Feedback */}
+    <div className="min-h-screen bg-bg text-ink selection:bg-accent/30 pb-16">
+      <PageHeader
+        title="Battle"
+        backHref="/?tab=battles"
+        onBack={onBack}
+        actions={headerActions}
+      />
+
       {toastMessage && (
-        <div className="fixed top-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-surface-2 border border-accent/40 text-accent text-xs font-bold shadow-2xl animate-fade-in pointer-events-none">
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-16 lg:top-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-surface-2 border border-accent/40 text-accent text-xs font-semibold shadow-2xl animate-fade-in pointer-events-none whitespace-nowrap"
+        >
           {toastMessage}
         </div>
       )}
 
-      <div className="w-full max-w-xl mx-auto px-2 sm:px-6 pt-3 space-y-3.5 sm:space-y-5">
-        {/* ── Top Bar ── */}
-        <div className="flex items-center justify-between">
-          <Link
-            href="/?tab=battles"
-            onClick={(e) => {
-              if (onBack) {
-                e.preventDefault();
-                onBack();
-              }
-            }}
-            aria-label="Назад"
-            className="w-10 h-10 rounded-full bg-surface text-ink border border-line flex items-center justify-center transition-colors hover:border-line-strong cursor-pointer"
-          >
-            <ArrowLeft size={18} strokeWidth={2.4} />
-          </Link>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleShare}
-              aria-label="Поделиться"
-              className="w-10 h-10 rounded-full bg-surface text-ink border border-line flex items-center justify-center transition-colors active:scale-95 hover:border-line-strong"
-            >
-              <Share2 size={17} strokeWidth={2.4} />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setIsSubscribed((prev) => !prev);
-                showToast(!isSubscribed ? 'Вы подписались на обновления баттла' : 'Подписка отменена');
-              }}
-              aria-label="Подписаться"
-              className={`w-10 h-10 rounded-full border flex items-center justify-center transition-colors ${
-                isSubscribed
-                  ? 'bg-accent/15 border-accent text-accent'
-                  : 'bg-surface border-line text-ink hover:border-line-strong'
-              }`}
-            >
-              <Bookmark size={18} strokeWidth={2.4} className={isSubscribed ? 'fill-accent' : ''} />
-            </button>
-          </div>
-        </div>
-
-        {/* ── Minimal Battle Header ── */}
-        <div className="space-y-1.5">
-          <div className="flex items-center gap-2 text-[11px] font-semibold text-accent">
-            <span className="w-2 h-2 rounded-full bg-accent shrink-0" />
-            <span>1v1 ДУЭЛЬ</span>
-            <span className="text-faint">·</span>
-            <span className="text-muted font-medium">{battle.category || 'Opinion Arena'}</span>
-          </div>
-
-          <h1 className="font-display text-2xl sm:text-3xl font-bold text-ink tracking-tight leading-snug">
-            {battle.title}
-          </h1>
-
-          {battle.description && (
-            <p className="text-xs text-muted leading-relaxed pt-0.5">
-              {battle.description}
+      {/* Dual-Mode ~70/30 Editorial Showcase: Mobile stacked -> Desktop 70% Frameless Battle Miniature / 30% Sticky Overview */}
+      <main className="mx-auto w-full max-w-[1440px] page-edge-pad pt-3 md:pt-5 lg:pt-7">
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_380px] gap-4 md:gap-5 lg:gap-7 lg:items-start">
+          {/* ── MOBILE HEADER (<lg only) ── */}
+          <div className="lg:hidden space-y-1.5">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-accent">
+              {battle.category || 'Opinion Arena'}
             </p>
-          )}
-
-          {/* Minimal Prize Strip */}
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-surface border border-line text-ink text-xs font-medium">
-            <Trophy size={13} className="text-accent shrink-0" />
-            <span className="truncate">
-              Призовой фонд: 100 000 ₽ <span className="text-faint mx-1.5">·</span> Спонсор: Alpha Creator Fund
-            </span>
+            <h1 className="font-display text-2xl sm:text-3xl font-bold text-ink tracking-tight leading-snug">
+              {battle.title}
+            </h1>
+            {battle.description && (
+              <p className="text-xs sm:text-sm text-muted leading-relaxed">{battle.description}</p>
+            )}
           </div>
-        </div>
 
-        {/* ── Minimalist 1v1 Cards: Left vs Right ── */}
-        <div className="space-y-3 pt-1">
-          <div className="grid grid-cols-2 gap-3 sm:gap-4">
-            
-            {/* ── Participant 1 (Left) ── */}
-            <div
-              onClick={() => handleVote(comp1.id)}
-              className={`group relative rounded-2xl p-2.5 sm:p-3 transition-all duration-300 flex flex-col cursor-pointer select-none border ${
-                isSelected1
-                  ? 'bg-surface border-emerald-500/80 ring-2 ring-emerald-500/30 shadow-[0_0_24px_rgba(16,185,129,0.18)]'
-                  : 'bg-surface border-line hover:border-line-strong'
-              }`}
-            >
-              {/* Photo Box: Separate from text and percentage slider */}
-              <div className="relative w-full aspect-[4/5] rounded-xl overflow-hidden bg-surface-2 border border-line">
+          {/* ── LEFT STAGE (~70%): Clean Frameless Miniature of the Battles Page ── */}
+          <div className="min-w-0 flex flex-col gap-3.5 md:gap-4">
+            <div className="relative grid grid-cols-2 gap-2 sm:gap-3 md:gap-3.5 select-none">
+              {/* Contender 1 (Side A — Brass) */}
+              <div
+                role="button"
+                tabIndex={0}
+                aria-pressed={isSelected1}
+                aria-label={`Vote for ${comp1.name}`}
+                onClick={() => handleVote(comp1.id)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    handleVote(comp1.id);
+                  }
+                }}
+                className={`group relative aspect-[3/4] sm:aspect-[4/5] lg:aspect-auto lg:h-[min(72vh,680px)] w-full overflow-hidden transition-all duration-300 origin-center rounded-2xl md:rounded-[24px] border bg-surface cursor-pointer ${
+                  isSelected1
+                    ? 'scale-[0.985] border-side-a ring-2 ring-side-a/85 shadow-[0_0_32px_rgba(196,165,116,0.28)] z-10'
+                    : isSelected2
+                    ? 'border-line opacity-68 brightness-[0.76] hover:opacity-92 hover:brightness-95'
+                    : 'border-line/90 hover:border-side-a/45 hover:brightness-[1.03] active:scale-[0.985]'
+                }`}
+              >
                 <Image
                   src={comp1.photoUrl}
                   alt={comp1.name}
                   fill
+                  priority
                   unoptimized={shouldBeUnoptimized(comp1.photoUrl)}
-                  className="object-cover object-center group-hover:scale-[1.02] transition-transform duration-300"
-                  sizes="(max-width: 640px) 45vw, 300px"
+                  className={`object-cover object-center transition-transform duration-700 ease-out ${
+                    isSelected1 ? 'scale-[1.02]' : 'group-hover:scale-[1.035]'
+                  }`}
+                  sizes="(max-width: 1024px) 48vw, 36vw"
                   referrerPolicy="no-referrer"
                 />
 
-                {/* Selected Checkmark Badge (Clean icon only) */}
-                {isSelected1 && (
-                  <div className="absolute top-2 left-2 z-10 w-6 h-6 rounded-full bg-emerald-500 text-black flex items-center justify-center shadow-md animate-fade-in">
-                    <Check size={14} strokeWidth={3} />
-                  </div>
-                )}
+                {/* Soft Editorial Bottom Scrim */}
+                <div className="absolute inset-x-0 bottom-0 h-[44%] bg-gradient-to-t from-[#131110]/95 via-[#131110]/52 to-transparent pointer-events-none" />
 
-                {/* Enlarge Trigger (top-right): blinks twice on mount then settles at low opacity */}
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setFullscreenViewer({ competitor: comp1, photoIndex: 0 });
-                  }}
-                  title="Открыть фото в полном размере"
-                  aria-label="Открыть фото в полном размере"
-                  className="absolute top-2 right-2 z-10 w-7 h-7 rounded-full bg-black/65 text-white/90 flex items-center justify-center backdrop-blur-xs border border-white/15 shadow-sm transition-all duration-300 animate-expand-blink hover:!opacity-100 active:scale-90"
-                >
-                  <Maximize2 size={13} strokeWidth={2.4} />
-                </button>
-
-                {/* Photos count pill if multiple */}
-                {comp1.photos && comp1.photos.length > 1 && (
-                  <div className="absolute bottom-2 left-2 z-10 px-2 py-0.5 rounded-full bg-scrim text-[10px] font-bold text-ink border border-line pointer-events-none">
-                    {comp1.photos.length} фото
-                  </div>
-                )}
-              </div>
-
-              {/* Under Photo: Name, Author & Percentage beside name */}
-              <div className="pt-2 px-0.5 flex flex-col">
-                <div className="flex items-center justify-between gap-1">
+                {/* Bottom-left: Unboxed Editorial Title & Author (clicks open participant details) */}
+                <div className="absolute bottom-3 left-3.5 right-20 md:bottom-4 md:left-4 md:right-24 z-10">
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      setFullscreenViewer({ competitor: comp1, photoIndex: 0 });
+                      openContenderModal(comp1, comp2, 'red');
                     }}
-                    className="font-display text-xs sm:text-sm font-bold text-ink truncate text-left hover:text-accent transition-colors"
+                    className="group/author flex items-center gap-2.5 min-w-0 max-w-full text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-side-a rounded-md"
+                    aria-label={`Inspect ${comp1.name} details`}
                   >
-                    {comp1.name}
+                    {comp1.authorAvatar && (
+                      <div className="relative w-7 h-7 md:w-8 md:h-8 rounded-full overflow-hidden border border-side-a/50 shadow-md shrink-0">
+                        <Image
+                          src={resolveImageUrl(comp1.authorAvatar, 'avatars')}
+                          alt={comp1.author || comp1.name}
+                          fill
+                          unoptimized={shouldBeUnoptimized(comp1.authorAvatar)}
+                          className="object-cover"
+                          referrerPolicy="no-referrer"
+                        />
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <span className="text-[15px] sm:text-base md:text-lg font-semibold text-ink font-display [text-shadow:0_2px_12px_rgba(0,0,0,0.92)] truncate block leading-snug group-hover/author:text-side-a transition-colors">
+                        {comp1.name}
+                      </span>
+                      {comp1.author && (
+                        <span className="text-[11px] sm:text-xs text-ink/75 font-medium [text-shadow:0_1px_8px_rgba(0,0,0,0.88)] truncate block leading-tight mt-0.5">
+                          {comp1.author}
+                        </span>
+                      )}
+                    </div>
                   </button>
+                </div>
 
-                  {/* Percentage number beside name without separate slider */}
-                  {(hasVoted || battle.totalVotes > 0) && (
+                {/* Bottom-right: Editorial Percentage Readout */}
+                {(hasVoted || battle.totalVotes > 0) && (
+                  <div className="absolute bottom-3 right-3.5 md:bottom-4 md:right-4 z-10 pointer-events-none text-right animate-fade-in">
                     <span
-                      className={`text-xs font-bold tabular-nums shrink-0 ${
-                        isSelected1 ? 'text-emerald-400' : 'text-muted'
+                      className={`font-display leading-none block tabular-nums [text-shadow:0_2px_14px_rgba(0,0,0,0.9)] transition-all ${
+                        isSelected1
+                          ? 'text-2xl sm:text-3xl md:text-4xl font-bold text-side-a'
+                          : 'text-xl sm:text-2xl md:text-3xl font-semibold text-ink/80'
                       }`}
                     >
                       {comp1Percent}%
                     </span>
-                  )}
-                </div>
-
-                {comp1.author && (
-                  <p className="text-[11px] text-muted truncate mt-0.5">{comp1.author}</p>
+                    {hasVoted && (
+                      <span className="block text-[10px] md:text-[11px] font-semibold text-ink/70 tracking-wide mt-0.5 [text-shadow:0_1px_6px_rgba(0,0,0,0.9)]">
+                        {isSelected1 ? 'Your pick' : 'Standing'}
+                      </span>
+                    )}
+                  </div>
                 )}
               </div>
-            </div>
 
-            {/* ── Participant 2 (Right) ── */}
-            <div
-              onClick={() => handleVote(comp2.id)}
-              className={`group relative rounded-2xl p-2.5 sm:p-3 transition-all duration-300 flex flex-col cursor-pointer select-none border ${
-                isSelected2
-                  ? 'bg-surface border-emerald-500/80 ring-2 ring-emerald-500/30 shadow-[0_0_24px_rgba(16,185,129,0.18)]'
-                  : 'bg-surface border-line hover:border-line-strong'
-              }`}
-            >
-              {/* Photo Box: Separate from text and percentage slider */}
-              <div className="relative w-full aspect-[4/5] rounded-xl overflow-hidden bg-surface-2 border border-line">
+              {/* Subtle Semi-Transparent Central "VS" Medallion */}
+              <div
+                aria-hidden="true"
+                className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 w-9 h-9 md:w-10 md:h-10 rounded-full bg-[#131110]/55 backdrop-blur-md border border-accent/30 flex items-center justify-center font-semibold text-[11px] md:text-xs text-ink/75 pointer-events-none font-display tracking-wider"
+              >
+                VS
+              </div>
+
+              {/* Contender 2 (Side B — Cool Slate) */}
+              <div
+                role="button"
+                tabIndex={0}
+                aria-pressed={isSelected2}
+                aria-label={`Vote for ${comp2.name}`}
+                onClick={() => handleVote(comp2.id)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    handleVote(comp2.id);
+                  }
+                }}
+                className={`group relative aspect-[3/4] sm:aspect-[4/5] lg:aspect-auto lg:h-[min(72vh,680px)] w-full overflow-hidden transition-all duration-300 origin-center rounded-2xl md:rounded-[24px] border bg-surface cursor-pointer ${
+                  isSelected2
+                    ? 'scale-[0.985] border-side-b ring-2 ring-side-b/85 shadow-[0_0_32px_rgba(138,160,196,0.28)] z-10'
+                    : isSelected1
+                    ? 'border-line opacity-68 brightness-[0.76] hover:opacity-92 hover:brightness-95'
+                    : 'border-line/90 hover:border-side-b/45 hover:brightness-[1.03] active:scale-[0.985]'
+                }`}
+              >
                 <Image
                   src={comp2.photoUrl}
                   alt={comp2.name}
                   fill
+                  priority
                   unoptimized={shouldBeUnoptimized(comp2.photoUrl)}
-                  className="object-cover object-center group-hover:scale-[1.02] transition-transform duration-300"
-                  sizes="(max-width: 640px) 45vw, 300px"
+                  className={`object-cover object-center transition-transform duration-700 ease-out ${
+                    isSelected2 ? 'scale-[1.02]' : 'group-hover:scale-[1.035]'
+                  }`}
+                  sizes="(max-width: 1024px) 48vw, 36vw"
                   referrerPolicy="no-referrer"
                 />
 
-                {/* Selected Checkmark Badge (Clean icon only) */}
-                {isSelected2 && (
-                  <div className="absolute top-2 left-2 z-10 w-6 h-6 rounded-full bg-emerald-500 text-black flex items-center justify-center shadow-md animate-fade-in">
-                    <Check size={14} strokeWidth={3} />
-                  </div>
-                )}
+                {/* Soft Editorial Bottom Scrim */}
+                <div className="absolute inset-x-0 bottom-0 h-[44%] bg-gradient-to-t from-[#131110]/95 via-[#131110]/52 to-transparent pointer-events-none" />
 
-                {/* Enlarge Trigger (top-right): blinks twice on mount then settles at low opacity */}
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setFullscreenViewer({ competitor: comp2, photoIndex: 0 });
-                  }}
-                  title="Открыть фото в полном размере"
-                  aria-label="Открыть фото в полном размере"
-                  className="absolute top-2 right-2 z-10 w-7 h-7 rounded-full bg-black/65 text-white/90 flex items-center justify-center backdrop-blur-xs border border-white/15 shadow-sm transition-all duration-300 animate-expand-blink hover:!opacity-100 active:scale-90"
-                >
-                  <Maximize2 size={13} strokeWidth={2.4} />
-                </button>
-
-                {/* Photos count pill if multiple */}
-                {comp2.photos && comp2.photos.length > 1 && (
-                  <div className="absolute bottom-2 left-2 z-10 px-2 py-0.5 rounded-full bg-scrim text-[10px] font-bold text-ink border border-line pointer-events-none">
-                    {comp2.photos.length} фото
-                  </div>
-                )}
-              </div>
-
-              {/* Under Photo: Name, Author & Percentage beside name */}
-              <div className="pt-2 px-0.5 flex flex-col">
-                <div className="flex items-center justify-between gap-1">
+                {/* Bottom-left: Unboxed Editorial Title & Author */}
+                <div className="absolute bottom-3 left-3.5 right-20 md:bottom-4 md:left-4 md:right-24 z-10">
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      setFullscreenViewer({ competitor: comp2, photoIndex: 0 });
+                      openContenderModal(comp2, comp1, 'blue');
                     }}
-                    className="font-display text-xs sm:text-sm font-bold text-ink truncate text-left hover:text-accent transition-colors"
+                    className="group/author flex items-center gap-2.5 min-w-0 max-w-full text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-side-b rounded-md"
+                    aria-label={`Inspect ${comp2.name} details`}
                   >
-                    {comp2.name}
+                    {comp2.authorAvatar && (
+                      <div className="relative w-7 h-7 md:w-8 md:h-8 rounded-full overflow-hidden border border-side-b/50 shadow-md shrink-0">
+                        <Image
+                          src={resolveImageUrl(comp2.authorAvatar, 'avatars')}
+                          alt={comp2.author || comp2.name}
+                          fill
+                          unoptimized={shouldBeUnoptimized(comp2.authorAvatar)}
+                          className="object-cover"
+                          referrerPolicy="no-referrer"
+                        />
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <span className="text-[15px] sm:text-base md:text-lg font-semibold text-ink font-display [text-shadow:0_2px_12px_rgba(0,0,0,0.92)] truncate block leading-snug group-hover/author:text-side-b transition-colors">
+                        {comp2.name}
+                      </span>
+                      {comp2.author && (
+                        <span className="text-[11px] sm:text-xs text-ink/75 font-medium [text-shadow:0_1px_8px_rgba(0,0,0,0.88)] truncate block leading-tight mt-0.5">
+                          {comp2.author}
+                        </span>
+                      )}
+                    </div>
                   </button>
+                </div>
 
-                  {/* Percentage number beside name without separate slider */}
-                  {(hasVoted || battle.totalVotes > 0) && (
+                {/* Bottom-right: Editorial Percentage Readout */}
+                {(hasVoted || battle.totalVotes > 0) && (
+                  <div className="absolute bottom-3 right-3.5 md:bottom-4 md:right-4 z-10 pointer-events-none text-right animate-fade-in">
                     <span
-                      className={`text-xs font-bold tabular-nums shrink-0 ${
-                        isSelected2 ? 'text-emerald-400' : 'text-muted'
+                      className={`font-display leading-none block tabular-nums [text-shadow:0_2px_14px_rgba(0,0,0,0.9)] transition-all ${
+                        isSelected2
+                          ? 'text-2xl sm:text-3xl md:text-4xl font-bold text-side-b'
+                          : 'text-xl sm:text-2xl md:text-3xl font-semibold text-ink/80'
                       }`}
                     >
                       {comp2Percent}%
                     </span>
-                  )}
-                </div>
-
-                {comp2.author && (
-                  <p className="text-[11px] text-muted truncate mt-0.5">{comp2.author}</p>
+                    {hasVoted && (
+                      <span className="block text-[10px] md:text-[11px] font-semibold text-ink/70 tracking-wide mt-0.5 [text-shadow:0_1px_6px_rgba(0,0,0,0.9)]">
+                        {isSelected2 ? 'Your pick' : 'Standing'}
+                      </span>
+                    )}
+                  </div>
                 )}
               </div>
             </div>
 
-          </div>
-
-          {/* ── Single Consolidated Split Slider (Hidden on mobile) ── */}
-          <div className="space-y-1.5 pt-1">
-            <div className="w-full h-2.5 sm:h-3 bg-surface-2 rounded-full overflow-hidden border border-line hidden sm:flex">
-              {/* Left competitor split */}
-              <div
-                className={`h-full transition-all duration-500 ${
-                  isSelected1
-                    ? 'bg-emerald-500 shadow-[0_0_12px_rgba(16,185,129,0.35)]'
-                    : isSelected2
-                    ? 'bg-line-strong'
-                    : 'bg-surface-2'
-                }`}
-                style={{ width: `${comp1Percent}%` }}
-              />
-              {/* Right competitor split */}
-              <div
-                className={`h-full transition-all duration-500 ${
-                  isSelected2
-                    ? 'bg-emerald-500 shadow-[0_0_12px_rgba(16,185,129,0.35)]'
-                    : isSelected1
-                    ? 'bg-line-strong'
-                    : 'bg-surface-2'
-                }`}
-                style={{ width: `${comp2Percent}%` }}
-              />
-            </div>
-
-            {/* Total votes count under the single consolidated slider */}
-            <div className="flex items-center justify-between text-[11px] text-muted font-medium px-1">
-              <span className={isSelected1 ? 'text-emerald-400 font-bold' : 'text-muted'}>
-                {comp1Percent}%
-              </span>
-              <span className="text-faint">
-                Всего голосов: {battle.totalVotes}
-              </span>
-              <span className={isSelected2 ? 'text-emerald-400 font-bold' : 'text-muted'}>
-                {comp2Percent}%
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* ── Battle Format Details Strip ── */}
-        <div className="rounded-xl bg-surface border border-line p-3 grid grid-cols-3 divide-x divide-line text-center">
-          <div className="px-2">
-            <div className="text-xs sm:text-sm font-bold text-ink">Бесконечный</div>
-            <div className="text-[10px] text-muted mt-0.5">формат баттла</div>
-          </div>
-          <div className="px-2">
-            <div className="text-xs sm:text-sm font-bold text-ink">1v1 Дуэль</div>
-            <div className="text-[10px] text-muted mt-0.5">прямой выбор</div>
-          </div>
-          <div className="px-2">
-            <div className="text-xs sm:text-sm font-bold text-accent">Вес голоса</div>
-            <div className="text-[10px] text-muted mt-0.5">защита от накруток</div>
-          </div>
-        </div>
-
-        {/* ── Rules Summary ── */}
-        <div className="space-y-1.5 py-1 px-1 text-xs text-muted">
-          <div className="flex items-center gap-2">
-            <Check size={14} className="text-accent shrink-0" strokeWidth={2.6} />
-            <span>Тапните по участнику для мгновенного выбора или отмены</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <Check size={14} className="text-accent shrink-0" strokeWidth={2.6} />
-            <span>Один голос на дуэль — вы можете изменить выбор в любой момент</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <Check size={14} className="text-accent shrink-0" strokeWidth={2.6} />
-            <span>В арене баттлов работает плавный полноэкранный свайп</span>
-          </div>
-        </div>
-
-        {/* ── Primary Action: Enter Battle Arena ── */}
-        <div className="pt-1">
-          <button
-            type="button"
-            onClick={() => setShowArenaView(true)}
-            className="w-full h-12 rounded-full bg-accent-solid hover:bg-accent-hover active:scale-[0.99] text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all shadow-md cursor-pointer"
-          >
-            <Swords size={17} strokeWidth={2.4} />
-            <span>Войти в Арену баттла (Полноэкранный режим)</span>
-          </button>
-        </div>
-      </div>
-
-      {/* ── DIRECT FULLSCREEN PHOTO VIEWER (Pure Photos, Swipable, No intermediate page) ── */}
-      {fullscreenViewer && (() => {
-        const comp = fullscreenViewer.competitor;
-        const photos = comp.photos && comp.photos.length > 0 ? comp.photos : [comp.photoUrl];
-        const activeIdx = fullscreenViewer.photoIndex;
-        const currentPhoto = photos[activeIdx] || comp.photoUrl;
-        const hasMultiple = photos.length > 1;
-
-        const nextPhoto = () => {
-          if (activeIdx < photos.length - 1) {
-            setFullscreenViewer({ competitor: comp, photoIndex: activeIdx + 1 });
-          } else {
-            setFullscreenViewer({ competitor: comp, photoIndex: 0 });
-          }
-        };
-
-        const prevPhoto = () => {
-          if (activeIdx > 0) {
-            setFullscreenViewer({ competitor: comp, photoIndex: activeIdx - 1 });
-          } else {
-            setFullscreenViewer({ competitor: comp, photoIndex: photos.length - 1 });
-          }
-        };
-
-        return (
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label={`Просмотр фото: ${comp.name}`}
-            className="fixed inset-0 z-60 bg-scrim/95 backdrop-blur-xl flex flex-col justify-between animate-fade-in select-none text-ink overflow-hidden"
-          >
-            {/* Top Bar */}
-            <div className="relative z-30 flex items-center justify-between px-3 sm:px-6 py-3 bg-gradient-to-b from-black/85 via-black/40 to-transparent">
-              <div className="min-w-0 pr-2">
-                <p className="text-xs sm:text-sm font-bold text-ink truncate font-display">
-                  {comp.name}
-                </p>
-                {comp.author && <p className="text-[11px] text-muted truncate">{comp.author}</p>}
+            {/* Clean Frameless Live Split Bar Centered Under the Battle */}
+            <div className="px-1 pt-0.5 flex flex-col items-center gap-1.5">
+              <div className="w-full max-w-xl flex items-center gap-3">
+                <span
+                  className={`text-sm md:text-base font-bold font-display tabular-nums whitespace-nowrap ${
+                    isSelected1 ? 'text-side-a' : 'text-side-a/85'
+                  }`}
+                >
+                  {comp1Percent}%
+                </span>
+                <div className="flex-1 h-2.5 rounded-full bg-surface-2 overflow-hidden flex border border-line/70 shadow-inner">
+                  <div
+                    className="h-full bg-side-a transition-all duration-500"
+                    style={{ width: `${comp1Percent}%` }}
+                  />
+                  <div
+                    className="h-full bg-side-b transition-all duration-500"
+                    style={{ width: `${comp2Percent}%` }}
+                  />
+                </div>
+                <span
+                  className={`text-sm md:text-base font-bold font-display tabular-nums whitespace-nowrap ${
+                    isSelected2 ? 'text-side-b' : 'text-side-b/85'
+                  }`}
+                >
+                  {comp2Percent}%
+                </span>
               </div>
 
-              {/* Controls */}
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setZoomLevel((z) => (z === 1 ? 1.5 : z === 1.5 ? 2.5 : 1))}
-                  className="px-2.5 py-1 rounded-full bg-surface-2 hover:bg-surface text-xs font-semibold text-ink flex items-center gap-1 transition-colors border border-line"
-                  title="Масштаб"
-                >
-                  {zoomLevel === 1 ? <ZoomIn size={13} /> : <ZoomOut size={13} />}
-                  <span>{zoomLevel}x</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFullscreenViewer(null);
-                    setZoomLevel(1);
-                  }}
-                  aria-label="Закрыть"
-                  className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-transform active:scale-90 border border-white/10"
-                >
-                  <X size={16} />
-                </button>
+              <div className="flex items-center justify-center gap-2 text-[11px] text-faint tabular-nums">
+                <span className="truncate max-w-[140px] text-muted/85">{comp1.name}</span>
+                <span>·</span>
+                <span>
+                  {battle.totalVotes > 0
+                    ? `${battle.totalVotes.toLocaleString()} votes`
+                    : 'No votes yet'}
+                </span>
+                <span>·</span>
+                <span className="truncate max-w-[140px] text-muted/85">{comp2.name}</span>
               </div>
             </div>
+          </div>
 
-            {/* Photo Stage (Swipeable) */}
-            <div
-              className="flex-1 w-full h-full flex items-center justify-center p-2 sm:p-4 relative"
-              onTouchStart={(e) => {
-                touchStartXRef.current = e.touches[0].clientX;
-              }}
-              onTouchEnd={(e) => {
-                if (touchStartXRef.current === null) return;
-                const diff = touchStartXRef.current - e.changedTouches[0].clientX;
-                touchStartXRef.current = null;
-                if (diff > 45 && hasMultiple) nextPhoto();
-                else if (diff < -45 && hasMultiple) prevPhoto();
-              }}
-              onClick={() => setZoomLevel((z) => (z === 1 ? 1.5 : z === 1.5 ? 2.5 : 1))}
-            >
-              {/* Desktop Left / Right Navigation */}
-              {hasMultiple && (
-                <>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      prevPhoto();
-                    }}
-                    aria-label="Предыдущее фото"
-                    className="hidden sm:flex absolute left-4 top-1/2 -translate-y-1/2 z-30 w-11 h-11 rounded-full bg-black/60 hover:bg-black/90 text-white items-center justify-center backdrop-blur-md border border-white/20 shadow-2xl transition-transform active:scale-95"
-                  >
-                    <ChevronLeft size={22} strokeWidth={2.6} />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      nextPhoto();
-                    }}
-                    aria-label="Следующее фото"
-                    className="hidden sm:flex absolute right-4 top-1/2 -translate-y-1/2 z-30 w-11 h-11 rounded-full bg-black/60 hover:bg-black/90 text-white items-center justify-center backdrop-blur-md border border-white/20 shadow-2xl transition-transform active:scale-95"
-                  >
-                    <ChevronRight size={22} strokeWidth={2.6} />
-                  </button>
-                </>
+          {/* ── RIGHT COLUMN (~30%): Editorial Brief, Duration, Contender Introductions & Save Action ── */}
+          <aside className="lg-sticky space-y-5 lg:rounded-2xl lg:bg-surface/90 lg:border lg:border-line lg:p-5 xl:p-6">
+            {/* Desktop Title & Contest Theme Description */}
+            <div className="hidden lg:block space-y-2">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-accent">
+                {battle.category || 'Opinion Arena'}
+              </p>
+              <h1 className="font-display text-2xl xl:text-[26px] font-bold text-ink tracking-tight leading-tight">
+                {battle.title}
+              </h1>
+              {battle.description && (
+                <p className="text-[13px] text-muted leading-relaxed pt-1">{battle.description}</p>
               )}
-
-              <div
-                className="relative w-full h-full max-w-5xl max-h-[82vh] transition-transform duration-200 flex items-center justify-center"
-                style={{ transform: `scale(${zoomLevel})` }}
-              >
-                <Image
-                  key={currentPhoto}
-                  src={currentPhoto}
-                  alt={comp.name}
-                  fill
-                  priority
-                  unoptimized={shouldBeUnoptimized(currentPhoto)}
-                  sizes="100vw"
-                  className="object-contain"
-                  referrerPolicy="no-referrer"
-                />
-              </div>
             </div>
 
-            {/* Bottom Photo Count */}
-            {hasMultiple && (
-              <div className="relative z-30 pb-4 pt-2 flex items-center justify-center bg-gradient-to-t from-black/80 to-transparent">
-                <div className="px-3.5 py-1 rounded-full bg-black/70 border border-white/20 backdrop-blur-md text-xs font-bold tabular-nums text-white/90">
-                  {activeIdx + 1} из {photos.length}
+            {/* Duration & Live Tally */}
+            <div className="flex items-center justify-between gap-3 py-3 border-y border-line/80">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-full bg-surface-2 border border-line flex items-center justify-center text-accent shrink-0">
+                  <Clock size={14} strokeWidth={2.2} />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[11px] uppercase tracking-[0.1em] text-faint font-semibold">
+                    Duration
+                  </div>
+                  <div className="text-xs sm:text-[13px] font-semibold text-ink truncate">
+                    {durationInfo.primary}
+                    {durationInfo.secondary ? (
+                      <span className="text-muted font-normal"> · {durationInfo.secondary}</span>
+                    ) : null}
+                  </div>
                 </div>
               </div>
-            )}
-          </div>
-        );
-      })()}
-    </main>
+            </div>
+
+            {/* Contenders Presentation */}
+            <div className="space-y-2.5">
+              <h2 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-muted">
+                Contenders
+              </h2>
+
+              <div className="space-y-2.5">
+                {[
+                  { comp: comp1, opponent: comp2, corner: 'red' as const, selected: isSelected1 },
+                  { comp: comp2, opponent: comp1, corner: 'blue' as const, selected: isSelected2 },
+                ].map(({ comp, opponent, corner, selected }) => {
+                  const isSideA = corner === 'red';
+                  return (
+                    <button
+                      key={comp.id}
+                      type="button"
+                      onClick={() => openContenderModal(comp, opponent, corner)}
+                      className={`w-full text-left rounded-xl p-3 bg-bg/70 hover:bg-surface-2/80 border transition-all group cursor-pointer flex items-start gap-3 ${
+                        selected
+                          ? isSideA
+                            ? 'border-side-a/60'
+                            : 'border-side-b/60'
+                          : 'border-line/80 hover:border-line-strong'
+                      }`}
+                    >
+                      <div className="relative w-12 h-14 rounded-lg overflow-hidden shrink-0 bg-surface-2 border border-line/80">
+                        <Image
+                          src={comp.photoUrl}
+                          alt={comp.name}
+                          fill
+                          unoptimized={shouldBeUnoptimized(comp.photoUrl)}
+                          className="object-cover group-hover:scale-105 transition-transform duration-300"
+                          sizes="56px"
+                          referrerPolicy="no-referrer"
+                        />
+                        <span
+                          aria-hidden="true"
+                          className={`absolute bottom-1 left-1 w-2 h-2 rounded-full ring-2 ring-[#131110]/80 ${
+                            isSideA ? 'bg-side-a' : 'bg-side-b'
+                          }`}
+                        />
+                      </div>
+
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={`font-display text-sm font-semibold text-ink truncate transition-colors ${
+                              isSideA
+                                ? 'group-hover:text-side-a'
+                                : 'group-hover:text-side-b'
+                            }`}
+                          >
+                            {comp.name}
+                          </span>
+                          <ChevronRight
+                            size={14}
+                            className="text-faint group-hover:text-ink group-hover:translate-x-0.5 transition-all shrink-0"
+                          />
+                        </div>
+                        {comp.author && (
+                          <p className="text-[11px] font-medium text-muted truncate mt-0.5">
+                            {comp.author}
+                          </p>
+                        )}
+                        {comp.authorBio && (
+                          <p className="text-xs text-muted/90 leading-relaxed line-clamp-2 mt-1">
+                            {comp.authorBio}
+                          </p>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Primary Save Action */}
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={handleToggleSave}
+                disabled={savingToggle}
+                className={`w-full h-11 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 transition-all active:scale-[0.99] cursor-pointer border ${
+                  isSaved
+                    ? 'bg-accent/15 border-accent/60 text-accent hover:bg-accent/20'
+                    : 'bg-surface-2 hover:bg-line/80 border-line-strong text-ink'
+                }`}
+              >
+                <Bookmark size={16} strokeWidth={2.2} className={isSaved ? 'fill-accent' : ''} />
+                <span>{isSaved ? 'Saved' : 'Save battle'}</span>
+              </button>
+            </div>
+          </aside>
+        </div>
+      </main>
+
+      {/* ── Unified Battle Participant Modal (same clean experience as Battles page) ── */}
+      {participantModal && (
+        <BattleParticipantModal
+          {...participantModal}
+          onClose={() => setParticipantModal(null)}
+        />
+      )}
+    </div>
   );
 }
 

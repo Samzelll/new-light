@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import Image from 'next/image';
-import { X, User } from 'lucide-react';
+import { X, User, AlertTriangle } from 'lucide-react';
 import { resolveImageUrl, shouldBeUnoptimized } from '@/services/storageService';
 
 export interface EditProfileSheetProps {
@@ -39,7 +39,6 @@ export function EditProfileSheet({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
 
-  // Sync state whenever initialData or isOpen changes
   useEffect(() => {
     if (isOpen) {
       setDisplayName(initialData.displayName || '');
@@ -49,13 +48,11 @@ export function EditProfileSheet({
     }
   }, [isOpen, initialData]);
 
-  // Check if anything has changed
   const hasChanged =
     displayName.trim() !== (initialData.displayName || '').trim() ||
     bio.trim() !== (initialData.bio || '').trim() ||
     showParticipations !== (initialData.showParticipations ?? true);
 
-  // Escape key handler and focus trap
   useEffect(() => {
     if (!isOpen) return;
 
@@ -113,32 +110,41 @@ export function EditProfileSheet({
       role="dialog"
       aria-modal="true"
       aria-labelledby="edit-profile-title"
-      className="fixed inset-0 z-50 bg-bg text-ink flex flex-col items-center overflow-y-auto animate-fade-in"
+      className="fixed inset-0 z-50 bg-bg md:bg-scrim md:backdrop-blur-xs text-ink flex flex-col items-center md:justify-center md:p-4 overflow-y-auto animate-fade-in"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      {/* Mobile-first max-w-md container */}
-      <div className="w-full max-w-md min-h-screen flex flex-col px-5 py-4 justify-between relative">
-        {/* ── Top Header ── */}
+      {/* Full-screen on mobile, crisp centered modal card on desktop */}
+      <div className="w-full max-w-lg min-h-screen md:min-h-0 flex flex-col px-5 py-4 md:p-6 justify-between relative bg-bg md:bg-surface md:border md:border-line md:rounded-2xl md:shadow-2xl">
         <div>
-          <div className="flex items-center gap-3 py-2 border-b border-line mb-6">
+          <div className="flex items-center justify-between py-2 border-b border-line mb-6">
+            <h1 id="edit-profile-title" className="font-display text-xl font-bold tracking-tight text-ink">
+              Edit Profile
+            </h1>
             <button
               type="button"
               onClick={onClose}
               aria-label="Close"
-              className="w-10 h-10 -ml-2 rounded-full text-accent hover:opacity-80 flex items-center justify-center transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              className="w-9 h-9 rounded-full bg-surface-2 border border-line text-muted hover:text-ink flex items-center justify-center transition-colors"
             >
-              <X size={26} strokeWidth={2.5} />
+              <X size={18} strokeWidth={2.2} />
             </button>
-            <h1 id="edit-profile-title" className="font-display text-xl font-bold tracking-tight text-ink">
-              Edit Profile
-            </h1>
           </div>
 
-          {/* ── Avatar Block ── */}
+          {/* Avatar Block */}
           <div className="flex flex-col items-center mb-6">
             <div className="relative w-20 h-20 rounded-full ring-2 ring-accent ring-offset-2 ring-offset-bg overflow-hidden bg-surface-2 flex items-center justify-center shadow-md">
               {(() => {
-                const resolved = initialData.avatarUrl ? resolveImageUrl(initialData.avatarUrl, 'avatars') : null;
-                const isValid = resolved && (resolved.startsWith('http://') || resolved.startsWith('https://') || resolved.startsWith('data:') || resolved.startsWith('/'));
+                const resolved = initialData.avatarUrl
+                  ? resolveImageUrl(initialData.avatarUrl, 'avatars')
+                  : null;
+                const isValid =
+                  resolved &&
+                  (resolved.startsWith('http://') ||
+                    resolved.startsWith('https://') ||
+                    resolved.startsWith('data:') ||
+                    resolved.startsWith('/'));
                 return isValid ? (
                   <Image
                     src={resolved}
@@ -150,12 +156,11 @@ export function EditProfileSheet({
                   />
                 ) : (
                   <div className="w-full h-full flex items-center justify-center bg-surface-2 text-accent">
-                    <User size={44} strokeWidth={2} className="translate-y-1" />
+                    <User size={42} strokeWidth={2} className="translate-y-1" />
                   </div>
                 );
               })()}
 
-              {/* Uploading indicator */}
               {isUploading && (
                 <div className="absolute inset-0 bg-black/70 flex items-center justify-center text-xs font-bold text-ink">
                   ...
@@ -163,12 +168,11 @@ export function EditProfileSheet({
               )}
             </div>
 
-            {/* Clickable "Change photo" link */}
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
               disabled={isUploading}
-              className="text-accent hover:opacity-80 font-bold text-sm mt-2.5 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded px-2 py-0.5 cursor-pointer"
+              className="text-accent hover:text-accent-soft font-semibold text-sm mt-2.5 transition-colors rounded px-2 py-0.5 cursor-pointer"
             >
               {isUploading ? 'Uploading...' : 'Change photo'}
             </button>
@@ -182,11 +186,12 @@ export function EditProfileSheet({
             />
           </div>
 
-          {/* ── Form Fields ── */}
           <form id="edit-profile-form" onSubmit={handleSubmit} className="space-y-4">
-            {/* Field "Name" */}
             <div>
-              <label htmlFor="field-display-name" className="block text-faint uppercase text-[11px] font-semibold tracking-wide mb-1.5">
+              <label
+                htmlFor="field-display-name"
+                className="block text-faint uppercase text-[11px] font-semibold tracking-wider mb-1.5"
+              >
                 Name
               </label>
               <input
@@ -196,17 +201,19 @@ export function EditProfileSheet({
                 onChange={(e) => setDisplayName(e.target.value)}
                 placeholder="Your name"
                 required
-                className="w-full bg-surface border border-line rounded-xl px-4 py-3 text-ink text-sm font-medium focus:border-accent focus:outline-none transition-colors"
+                className="w-full bg-surface md:bg-bg border border-line rounded-xl px-4 py-3 text-ink text-sm font-medium focus:border-accent focus:outline-none transition-colors"
               />
             </div>
 
-            {/* Field "Bio" with 120-character counter */}
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <label htmlFor="field-bio" className="text-faint uppercase text-[11px] font-semibold tracking-wide">
+                <label
+                  htmlFor="field-bio"
+                  className="text-faint uppercase text-[11px] font-semibold tracking-wider"
+                >
                   Bio
                 </label>
-                <span className="text-xs font-semibold text-muted tabular-nums">
+                <span className="text-xs font-medium text-muted tabular-nums">
                   {bio.length} / 120
                 </span>
               </div>
@@ -217,25 +224,21 @@ export function EditProfileSheet({
                 maxLength={120}
                 rows={3}
                 placeholder="Tell about yourself..."
-                className="w-full bg-surface border border-line rounded-xl px-4 py-3 text-ink text-sm font-medium focus:border-accent focus:outline-none transition-colors resize-none leading-relaxed"
+                className="w-full bg-surface md:bg-bg border border-line rounded-xl px-4 py-3 text-ink text-sm font-medium focus:border-accent focus:outline-none transition-colors resize-none leading-relaxed"
               />
             </div>
 
-            {/* Toggle "Show participations" with switch */}
             <div
-              className="bg-surface border border-line rounded-xl p-4 flex items-center justify-between cursor-pointer transition-colors hover:border-line-strong"
+              className="bg-surface md:bg-bg border border-line rounded-xl p-4 flex items-center justify-between cursor-pointer transition-colors hover:border-line-strong"
               onClick={() => setShowParticipations((prev) => !prev)}
             >
               <div className="pr-3">
-                <div className="text-sm font-bold text-ink">
-                  Show participations
-                </div>
+                <div className="text-sm font-semibold text-ink">Show participations</div>
                 <div className="text-xs text-muted mt-0.5 leading-snug">
                   Your contest entries are visible on your public profile
                 </div>
               </div>
 
-              {/* Accessible Switch */}
               <button
                 type="button"
                 role="switch"
@@ -245,7 +248,7 @@ export function EditProfileSheet({
                   e.stopPropagation();
                   setShowParticipations((prev) => !prev);
                 }}
-                className={`w-12 h-7 rounded-full p-1 transition-colors relative shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                className={`w-12 h-7 rounded-full p-1 transition-colors relative shrink-0 ${
                   showParticipations ? 'bg-accent' : 'bg-surface-2 border border-line'
                 }`}
               >
@@ -259,51 +262,47 @@ export function EditProfileSheet({
           </form>
         </div>
 
-        {/* ── Bottom Actions: Primary "Save" and Plain "Sign Out" ── */}
-        <div className="pt-6 pb-4 flex flex-col items-center space-y-3">
-          {/* Primary Save Button */}
+        <div className="pt-6 pb-2 flex flex-col items-center space-y-3">
           <button
             type="submit"
             form="edit-profile-form"
             disabled={!hasChanged || isSaving}
-            className={`w-full py-3.5 px-6 rounded-full font-bold text-base transition-all text-center tracking-wide focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+            className={`w-full py-3.5 px-6 rounded-xl font-semibold text-sm transition-all text-center ${
               hasChanged && !isSaving
                 ? 'bg-accent-solid hover:bg-accent-hover text-white shadow-md active:scale-[0.99] cursor-pointer'
-                : 'bg-surface-2 text-faint cursor-not-allowed border border-line shadow-none'
+                : 'bg-surface-2 text-faint cursor-not-allowed border border-line'
             }`}
           >
-            {isSaving ? 'Saving...' : 'Save'}
+            {isSaving ? 'Saving...' : 'Save Changes'}
           </button>
 
-          {/* Plain text button "Sign Out" (only sign-out in the app) */}
           <button
             type="button"
             onClick={() => setShowLogoutConfirm(true)}
-            className="text-muted hover:text-danger text-sm font-semibold py-2 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-danger rounded px-3"
+            className="text-muted hover:text-danger text-sm font-semibold py-2 transition-colors cursor-pointer rounded px-3"
           >
             Sign Out
           </button>
         </div>
       </div>
 
-      {/* ── Confirmation Dialog for Logout ── */}
       {showLogoutConfirm && (
-        <div className="fixed inset-0 z-[60] bg-black/85 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in">
+        <div className="fixed inset-0 z-[60] bg-scrim backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in">
           <div
             role="alertdialog"
             aria-modal="true"
             aria-labelledby="logout-confirm-title"
             aria-describedby="logout-confirm-desc"
-            className="bg-surface border border-line rounded-2xl p-6 max-w-sm w-full shadow-2xl text-center space-y-4 animate-scale-up"
+            className="bg-surface border border-line rounded-2xl p-6 max-w-sm w-full shadow-2xl text-center space-y-4"
           >
-            <div className="w-12 h-12 rounded-full bg-danger/15 border border-danger/30 text-danger flex items-center justify-center mx-auto text-xl">
-              ⚠️
+            <div className="w-12 h-12 rounded-full bg-danger/15 border border-danger/30 text-danger flex items-center justify-center mx-auto">
+              <AlertTriangle size={22} />
             </div>
             <div>
-              <h2 id="logout-confirm-title" className="text-lg font-bold text-ink">
+              <h2 id="logout-confirm-title" className="text-lg font-bold text-ink font-display">
                 Sign out of your account?
               </h2>
-              <p id="logout-confirm-desc" className="text-xs text-muted mt-1">
+              <p id="logout-confirm-desc" className="text-xs text-muted mt-1 leading-relaxed">
                 You will need to sign in again to submit entries and vote.
               </p>
             </div>
@@ -311,14 +310,14 @@ export function EditProfileSheet({
               <button
                 type="button"
                 onClick={() => setShowLogoutConfirm(false)}
-                className="flex-1 py-3 px-4 rounded-xl bg-surface-2 hover:bg-line text-muted hover:text-ink text-sm font-bold border border-line transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                className="flex-1 py-2.5 px-4 rounded-xl bg-surface-2 hover:bg-line text-muted hover:text-ink text-sm font-semibold border border-line transition-colors"
               >
                 Cancel
               </button>
               <button
                 type="button"
                 onClick={handleConfirmLogout}
-                className="flex-1 py-3 px-4 rounded-xl bg-danger hover:opacity-90 text-white text-sm font-bold shadow-md transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-danger"
+                className="flex-1 py-2.5 px-4 rounded-xl bg-danger hover:opacity-90 text-white text-sm font-semibold shadow-md transition-colors"
               >
                 Sign Out
               </button>

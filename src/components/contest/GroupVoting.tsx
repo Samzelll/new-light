@@ -120,7 +120,7 @@ export function GroupVoting({
             disabled={isSubmitting}
             className="text-xs font-bold text-danger hover:underline shrink-0 transition-colors"
           >
-            {isSubmitting ? 'Отмена...' : 'Отменить голос'}
+            {isSubmitting ? 'Cancelling...' : 'Cancel vote'}
           </button>
         </div>
       ) : (
@@ -135,8 +135,8 @@ export function GroupVoting({
         </div>
       )}
 
-      {/* Grid: 4 vertically oriented rectangles when 4 participants, maximizing screen presence */}
-      <div className={participants.length === 4 ? "grid grid-cols-2 gap-3 sm:gap-4" : "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6"}>
+      {/* Grid: 2x2 on mobile -> 4-in-a-row on desktop when 4 participants */}
+      <div className={participants.length === 4 ? "grid grid-cols-2 lg:grid-cols-4 card-gap" : "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 card-gap"}>
         {participants.map((p) => {
           const isSelected = selectedId === p.id;
           const isVotedFor = votedParticipantId === p.id;
@@ -149,8 +149,8 @@ export function GroupVoting({
             <div
               key={p.id}
               onClick={() => handleSelect(p.id)}
-              className={`rounded-2xl p-3 bg-surface border flex flex-col justify-between overflow-hidden relative transition-all duration-300 origin-center ${
-                (isSelected || isVotedFor) ? 'scale-[0.88] z-10' : ''
+              className={`rounded-2xl p-2.5 sm:p-3 bg-surface border flex flex-col justify-between overflow-hidden relative transition-all duration-300 origin-center ${
+                (isSelected || isVotedFor) ? 'scale-[0.97] z-10' : ''
               } ${
                 hasVoted 
                   ? isVotedFor 

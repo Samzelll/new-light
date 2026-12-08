@@ -38,6 +38,9 @@ export interface BattleContest {
   totalVotes: number;
   competitors: [BattleCompetitor, BattleCompetitor];
   userVotedId: string | null;
+  votingStart?: string | null;
+  votingEnd?: string | null;
+  createdAt?: string | null;
 }
 
 // Fallback competitor sets if a contest has fewer than 2 competitors
@@ -175,6 +178,9 @@ export async function getBattle(contestId?: string): Promise<BattleContest | nul
       totalVotes: effectiveTotal || totalVotes,
       competitors: [competitor1, competitor2],
       userVotedId,
+      votingStart: contest.voting_start ?? null,
+      votingEnd: contest.voting_end ?? null,
+      createdAt: contest.created_at ?? null,
     };
   } catch (err) {
     console.error('Error fetching battle contest:', err);

@@ -4,14 +4,14 @@ import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMe
 import Image from 'next/image';
 import Link from 'next/link';
 import { resolveImageUrl, shouldBeUnoptimized } from '@/services/storageService';
-import { Check, ChevronRight, ChevronUp, ChevronDown, RotateCcw, ArrowUp, X } from 'lucide-react';
-import type { Group, Contest } from '@/services/types';
+import { ChevronRight, ChevronUp, ChevronDown, RotateCcw, ArrowUp } from 'lucide-react';
+import type { Group } from '@/services/types';
 import { DescriptionSheet } from './DescriptionSheet';
 import { PhotoLightbox } from '../common/PhotoLightbox';
 import { preloadGroupImages } from '@/services/recommendationService';
 import { photoLoader, GRID_SIZES } from '@/perf/imageUrls';
 import { HAPTIC, haptic } from '@/perf/haptics';
-import { prefetchPhotos, setPhotoWindow, photoKey } from '@/perf/imageScheduler';
+import { prefetchPhotos } from '@/perf/imageScheduler';
 
 export interface TikTokFeedViewProps {
   groups: Group[];
@@ -73,8 +73,8 @@ export function TikTokFeedView({
   }, [groups, activeId]);
 
   const [isDescriptionOpen, setIsDescriptionOpen] = useState(false);
-  const [descriptionContest, setDescriptionContest] = useState<any>(null);
-  const [descriptionStage, setDescriptionStage] = useState<string>('');
+  const [descriptionContest] = useState<any>(null);
+  const [descriptionStage] = useState<string>('');
 
   const [lightboxData, setLightboxData] = useState<{
     photoUrl: string;
@@ -84,9 +84,7 @@ export function TikTokFeedView({
     authorAvatar?: string;
     authorBio?: string;
     category?: string;
-    sponsorName?: string;
-    sponsorTier?: string;
-    prizePool?: string;
+    tags?: string[];
     socialLinks?: {
       instagram?: string;
       telegram?: string;
@@ -195,25 +193,14 @@ export function TikTokFeedView({
     }
   }, [activeIndex, groups]);
 
-  // Клавиатурная навигация (ArrowUp / ArrowDown)
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      const scroller = scrollerRef.current;
-      if (!scroller || isDescriptionOpen || lightboxData || modalOpen) return;
-      if (e.key === 'ArrowDown') {
-        e.preventDefault();
-        scroller.scrollBy({ top: scroller.clientHeight, behavior: 'smooth' });
-      } else if (e.key === 'ArrowUp') {
-        e.preventDefault();
-        scroller.scrollBy({ top: -scroller.clientHeight, behavior: 'smooth' });
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isDescriptionOpen, lightboxData, modalOpen]);
-
   const handleScrollToTop = useCallback(() => {
     scrollerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const scrollStep = useCallback((delta: 1 | -1) => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    scroller.scrollBy({ top: delta * scroller.clientHeight, behavior: 'smooth' });
   }, []);
 
   // Тап по участнику: голос или отмена голоса (unvote)
@@ -247,6 +234,33 @@ export function TikTokFeedView({
     },
     [groupVotes, onVote, updateActiveId]
   );
+
+  // Клавиатурная навигация (ArrowUp / ArrowDown) + быстрое голосование (1-4)
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const scroller = scrollerRef.current;
+      if (!scroller || isDescriptionOpen || lightboxData || modalOpen) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        scroller.scrollBy({ top: scroller.clientHeight, behavior: 'smooth' });
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        scroller.scrollBy({ top: -scroller.clientHeight, behavior: 'smooth' });
+      } else if (['1', '2', '3', '4'].includes(e.key)) {
+        const currentGroup = groups[activeIndex];
+        const targetMember = currentGroup?.members[Number(e.key) - 1];
+        if (currentGroup && targetMember) {
+          e.preventDefault();
+          handleMemberTap(currentGroup.id, targetMember.participantId);
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isDescriptionOpen, lightboxData, modalOpen, groups, activeIndex, handleMemberTap]);
 
   if (groups.length === 0) {
     return (
@@ -298,13 +312,44 @@ export function TikTokFeedView({
             <section
               key={group.id}
               data-group-id={group.id}
-              className="h-full w-full snap-start snap-always relative overflow-hidden shrink-0 flex flex-col px-1 pt-1 pb-1.5 sm:pb-2 lg:pb-1 select-none min-h-0 [content-visibility:auto] [contain-intrinsic-size:auto_100dvh]"
+              className="h-full w-full snap-start snap-always relative overflow-hidden shrink-0 flex flex-col stage-pad select-none min-h-0 [content-visibility:auto] [contain-intrinsic-size:auto_100dvh]"
             >
-              {/* ── 4 карточки 2x2: Заполнение всего доступного вьюпорта ── */}
-              <div className="flex-1 grid grid-cols-2 grid-rows-2 gap-1.5 sm:gap-2 min-h-0 w-full h-full pb-0.5">
+              {/* ── 4 cards: 2x2 on mobile portrait -> 4-in-a-row full-bleed on desktop & landscape tablet ── */}
+              <div className="flex-1 feed-stage-grid min-h-0 w-full h-full">
                 {group.members.slice(0, 4).map((member, idx) => {
                   const isSelected = currentVoteId === member.participantId;
                   const sharePct = [42, 31, 16, 11][idx % 4];
+                  const authorTag = (member as any).author || `@creator_${idx + 1}`;
+
+                  const openInspectModal = (e: React.MouseEvent) => {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    const contestTags: string[] = Array.isArray(currentContest?.tags)
+                      ? currentContest.tags
+                      : [shortTitle, stageSubtitle].filter(Boolean);
+
+                    setLightboxData({
+                      photoUrl: member.photo,
+                      photos: (member as any).photos || [member.photo],
+                      title: member.title,
+                      author: authorTag,
+                      authorAvatar: (member as any).authorAvatar,
+                      authorBio:
+                        (member as any).authorBio ||
+                        `Featured creative work in ${shortTitle}. Captured with sharp depth-of-field and nuanced natural grading.`,
+                      category: `${shortTitle} · Round ${group.roundNumber || 1}`,
+                      tags: contestTags,
+                      socialLinks: {
+                        instagram: `https://instagram.com/${authorTag.replace('@', '')}`,
+                        telegram: `https://t.me/${authorTag.replace('@', '')}`,
+                        twitter: `https://x.com/${authorTag.replace('@', '')}`,
+                        portfolio: `https://${authorTag.replace('@', '')}.design`,
+                      },
+                      isSelected,
+                      percentage: sharePct,
+                      onVote: () => handleMemberTap(group.id, member.participantId),
+                    });
+                  };
 
                   return (
                     <div
@@ -312,17 +357,24 @@ export function TikTokFeedView({
                       role="button"
                       tabIndex={0}
                       aria-pressed={isSelected}
+                      aria-label={`Vote for ${member.title || authorTag}`}
                       onClick={(e) => {
                         e.stopPropagation();
                         e.preventDefault();
                         handleMemberTap(group.id, member.participantId);
                       }}
-                      className={`group relative rounded-2xl sm:rounded-3xl overflow-hidden cursor-pointer bg-surface border transition-all duration-300 origin-center flex flex-col min-h-0 h-full ${
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          handleMemberTap(group.id, member.participantId);
+                        }
+                      }}
+                      className={`group relative rounded-2xl md:rounded-[22px] overflow-hidden cursor-pointer bg-surface border transition-all duration-300 origin-center flex flex-col min-h-0 min-w-0 h-full w-full ${
                         isSelected
-                          ? 'scale-[0.88] border-accent ring-2 ring-accent shadow-[0_0_30px_rgba(196,165,116,0.35)] z-10'
+                          ? 'scale-[0.96] md:scale-[0.985] border-accent ring-2 ring-accent/85 shadow-[0_0_32px_rgba(196,165,116,0.28)] z-10'
                           : currentVoteId
-                          ? 'border-line opacity-65 brightness-[0.7] hover:opacity-85'
-                          : 'border-line hover:border-line-strong hover:brightness-105 active:scale-[0.98]'
+                          ? 'border-line opacity-65 brightness-[0.76] hover:opacity-90 hover:brightness-95'
+                          : 'border-line/90 hover:border-accent/45 hover:brightness-[1.03] active:scale-[0.985]'
                       }`}
                     >
                       {/* Фото участника */}
@@ -335,11 +387,11 @@ export function TikTokFeedView({
                               alt={member.title}
                               fill
                               loader={photoLoader}
-                              sizes={GRID_SIZES}
-                              className={`object-cover object-center transition-transform duration-500 ${
-                                isSelected ? '' : 'group-hover:scale-105'
+                              sizes="(max-width: 767px) 50vw, 25vw"
+                              className={`object-cover object-center transition-transform duration-700 ease-out ${
+                                isSelected ? 'scale-[1.02]' : 'group-hover:scale-[1.04]'
                               }`}
-                              priority={groupIndex === 0 && idx < 2}
+                              priority={groupIndex === 0 && idx < 4}
                               referrerPolicy="no-referrer"
                             />
                           );
@@ -349,66 +401,50 @@ export function TikTokFeedView({
                           </div>
                         )}
 
-                        {/* Затемнение */}
-                        <div className="absolute inset-0 bg-gradient-to-b from-black/55 via-transparent to-bg/85 pointer-events-none" />
+                        {/* Refined Editorial Scrims: soft top vignette + deep warm charcoal bottom fade */}
+                        <div
+                          className={`absolute inset-x-0 top-0 pointer-events-none transition-all duration-300 ${
+                            currentVoteId
+                              ? 'h-28 bg-gradient-to-b from-[#131110]/72 via-[#131110]/26 to-transparent'
+                              : 'h-20 bg-gradient-to-b from-[#131110]/48 via-[#131110]/12 to-transparent'
+                          }`}
+                        />
+                        <div className="absolute inset-x-0 bottom-0 h-[44%] bg-gradient-to-t from-[#131110]/95 via-[#131110]/52 to-transparent pointer-events-none" />
 
-                        {/* Верхняя плашка: Бейдж выбора / процент + Кнопка зума */}
-                        <div className="absolute top-2 left-2 right-2 z-10 flex items-center justify-between">
-                          {isSelected ? (
-                            <div
-                              className="px-2 py-0.5 rounded-full bg-accent text-on-accent font-extrabold text-[10px] flex items-center gap-1.5 shadow-md animate-fade-in border border-accent-soft/40 cursor-pointer transition-colors"
-                              title="Tap again to deselect"
-                            >
-                              <Check size={11} strokeWidth={3} />
-                              <span>Selected</span>
-                              <span className="font-black border-l border-on-accent/30 pl-1.5 text-on-accent tabular-nums">
+                        {/* Top-Left Overlay: Large Editorial Percentage After Voting, or 1–4 Slot Cue Before Voting */}
+                        <div className="absolute top-3 left-3.5 md:top-4 md:left-4 z-10 pointer-events-none">
+                          {currentVoteId ? (
+                            <div className="animate-fade-in text-left">
+                              <span
+                                className={`font-display leading-none block tabular-nums [text-shadow:0_2px_14px_rgba(0,0,0,0.92)] transition-all ${
+                                  isSelected
+                                    ? 'text-2xl sm:text-3xl md:text-4xl font-bold text-accent'
+                                    : 'text-xl sm:text-2xl md:text-3xl font-semibold text-ink/80'
+                                }`}
+                              >
                                 {sharePct}%
                               </span>
-                            </div>
-                          ) : currentVoteId ? (
-                            <div className="px-2 py-0.5 rounded-full bg-scrim backdrop-blur-xs font-black text-[11px] text-ink border border-line tabular-nums">
-                              {sharePct}%
+                              <span className="block text-[10px] md:text-[11px] font-semibold text-ink/75 tracking-wide mt-0.5 [text-shadow:0_1px_6px_rgba(0,0,0,0.9)]">
+                                {isSelected ? 'Your pick' : 'Standing'}
+                              </span>
                             </div>
                           ) : (
-                            <span className="w-2" />
+                            <span
+                              aria-hidden="true"
+                              className="hidden md:inline-flex items-center justify-center w-7 h-7 rounded-full bg-[#131110]/52 backdrop-blur-md border border-white/10 text-[11px] font-semibold text-ink/80 tabular-nums transition-colors group-hover:border-accent/50 group-hover:text-accent"
+                            >
+                              {idx + 1}
+                            </span>
                           )}
                         </div>
 
-                        {/* Автор и название работы снизу — при нажатии открывается фото в полном размере */}
-                        <div className="absolute bottom-2 left-2 right-2 z-10">
+                        {/* Bottom-left: Unboxed Editorial Work Title & Author (Symmetrical Baseline Across All 4 Cards) */}
+                        <div className="absolute bottom-3 left-3 right-3 md:bottom-4 md:left-4 md:right-4 z-10">
                           <button
                             type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              e.preventDefault();
-                              const authorTag = (member as any).author || `@creator_${idx + 1}`;
-                              setLightboxData({
-                                photoUrl: member.photo,
-                                photos: (member as any).photos || [member.photo],
-                                title: member.title,
-                                author: authorTag,
-                                authorAvatar: (member as any).authorAvatar,
-                                authorBio:
-                                  (member as any).authorBio ||
-                                  `Featured creative work in ${shortTitle}. Captured with sharp depth-of-field and nuanced natural grading.`,
-                                category: `${shortTitle} · Round ${group.roundNumber || 1}`,
-                                sponsorName:
-                                  currentContest?.sponsorName || 'Alpha Lab & Vision Partners',
-                                sponsorTier: 'Official Contest Sponsor',
-                                prizePool: '$3,000 Award & Professional Exposure',
-                                socialLinks: {
-                                  instagram: `https://instagram.com/${authorTag.replace('@', '')}`,
-                                  telegram: `https://t.me/${authorTag.replace('@', '')}`,
-                                  twitter: `https://x.com/${authorTag.replace('@', '')}`,
-                                  portfolio: `https://${authorTag.replace('@', '')}.design`,
-                                },
-                                isSelected: isSelected,
-                                percentage: sharePct,
-                                onVote: () => handleMemberTap(group.id, member.participantId),
-                              });
-                            }}
-                            className="group/author flex items-center gap-1.5 min-w-0 max-w-full text-left rounded-md px-1.5 py-1 -ml-1 -mb-1 bg-surface/50 hover:bg-surface/85 active:scale-95 backdrop-blur-xs transition-all cursor-pointer pointer-events-auto border border-transparent hover:border-line shadow-xs"
-                            aria-label={`Inspect ${member.title || (member as any).author || 'participant'} photo`}
+                            onClick={openInspectModal}
+                            className="group/author flex items-center gap-2 min-w-0 max-w-full text-left cursor-pointer pointer-events-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-md"
+                            aria-label={`Inspect ${member.title || authorTag} details`}
                           >
                             {(member as any).authorAvatar && (() => {
                               const resolvedAvatar = resolveImageUrl(
@@ -416,7 +452,7 @@ export function TikTokFeedView({
                                 'avatars'
                               );
                               return (
-                                <div className="relative w-5 h-5 rounded-full overflow-hidden border border-line-strong shadow-sm shrink-0">
+                                <div className="relative w-6 h-6 md:w-7 md:h-7 rounded-full overflow-hidden border border-white/25 shadow-md shrink-0">
                                   <Image
                                     src={resolvedAvatar}
                                     alt=""
@@ -429,32 +465,58 @@ export function TikTokFeedView({
                               );
                             })()}
                             <div className="min-w-0">
-                              <span className="text-[11px] sm:text-xs font-black text-ink font-display drop-shadow-md truncate block leading-tight group-hover/author:text-accent transition-colors">
-                                {(member as any).author || member.title}
+                              <span className="text-[13px] md:text-[15px] font-semibold text-ink font-display [text-shadow:0_2px_10px_rgba(0,0,0,0.9)] truncate block leading-snug group-hover/author:text-accent transition-colors">
+                                {member.title || authorTag}
                               </span>
                               {member.title && (member as any).author && (
-                                <span className="text-[10px] text-muted font-medium drop-shadow truncate block mt-0.5 leading-tight">
-                                  {member.title}
+                                <span className="text-[11px] md:text-xs text-ink/75 font-medium [text-shadow:0_1px_8px_rgba(0,0,0,0.85)] truncate block leading-tight mt-0.5">
+                                  {(member as any).author}
                                 </span>
                               )}
                             </div>
                           </button>
                         </div>
+
                       </div>
                     </div>
                   );
                 })}
               </div>
 
-              {/* ── Нижняя плашка конкурса (правый нижний угол под карточками) ── */}
-              <footer className="flex items-center justify-end px-2 pt-1.5 pb-0.5 shrink-0 z-20 w-full">
+              {/* ── Editorial Footer Strip: Two Separate Up/Down Buttons & Bottom-Right Contest Title ── */}
+              <footer className="stage-contest-footer">
+                {/* Desktop & Landscape Tablet Controls (Left): Two Separate Up / Down Buttons */}
+                <div className="stage-desktop-only items-center gap-2 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => scrollStep(-1)}
+                    disabled={groupIndex === 0}
+                    aria-label="Previous group"
+                    className="w-9 h-9 rounded-full bg-surface/90 hover:bg-surface-2 border border-line hover:border-line-strong text-muted hover:text-ink disabled:opacity-30 disabled:pointer-events-none flex items-center justify-center transition-colors active:scale-95"
+                  >
+                    <ChevronUp size={17} strokeWidth={2.4} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => scrollStep(1)}
+                    aria-label="Next group"
+                    className="w-9 h-9 rounded-full bg-surface/90 hover:bg-surface-2 border border-line hover:border-line-strong text-muted hover:text-ink flex items-center justify-center transition-colors active:scale-95"
+                  >
+                    <ChevronDown size={17} strokeWidth={2.4} />
+                  </button>
+                </div>
+
+                {/* Contest Title Link (Bottom-Right Corner) */}
                 <Link
                   href={`/contest/${group.contestId}`}
-                  className="group inline-flex items-center justify-end gap-1.5 text-right cursor-pointer transition-all active:scale-95 py-1 px-3 rounded-full bg-surface/90 hover:bg-surface-2 border border-line/90 backdrop-blur-md shadow-sm max-w-[85%]"
+                  className="stage-contest-link group max-w-[88vw] md:max-w-[420px]"
                   title="Open contest details & rules"
                 >
-                  <span className="text-xs sm:text-sm font-bold tracking-wide text-ink group-hover:text-accent font-display transition-colors truncate drop-shadow-sm">
+                  <span className="text-xs md:text-[13px] font-bold tracking-wide text-ink group-hover:text-accent font-display transition-colors truncate">
                     {currentContest?.title || shortTitle}
+                  </span>
+                  <span className="hidden md:inline text-[11px] font-medium text-muted shrink-0 whitespace-nowrap">
+                    · {stageSubtitle}
                   </span>
                   <ChevronRight
                     size={14}
@@ -524,9 +586,7 @@ export function TikTokFeedView({
           authorAvatar={lightboxData.authorAvatar}
           authorBio={lightboxData.authorBio}
           category={lightboxData.category}
-          sponsorName={lightboxData.sponsorName}
-          sponsorTier={lightboxData.sponsorTier}
-          prizePool={lightboxData.prizePool}
+          tags={lightboxData.tags}
           socialLinks={lightboxData.socialLinks}
           isSelected={lightboxData.isSelected}
           percentage={lightboxData.percentage}

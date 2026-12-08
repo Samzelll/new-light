@@ -6,10 +6,8 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronDown,
-  ChevronUp,
   Check,
   Share2,
-  Trophy,
   Copy,
   Send,
   Sparkles,
@@ -309,7 +307,7 @@ export function BattleVoteView({ initialContestId, onBack }: BattleVoteViewProps
   if (loading || !battle) {
     return (
       <main className="fixed inset-0 z-30 bg-bg text-ink flex items-center justify-center overflow-hidden font-sans">
-        <div className="w-full max-w-md h-full flex flex-col justify-between p-3.5 sm:p-4 animate-pulse select-none">
+        <div className="w-full h-full flex flex-col justify-between stage-pad animate-pulse select-none">
           <div className="flex items-center justify-between py-1">
             <div className="w-9 h-9 rounded-full bg-surface-2" />
             <div className="space-y-1 text-center flex-1 px-4">
@@ -318,9 +316,9 @@ export function BattleVoteView({ initialContestId, onBack }: BattleVoteViewProps
             </div>
             <div className="w-9 h-9 rounded-full bg-surface-2" />
           </div>
-          <div className="flex-1 my-2 flex flex-col gap-2.5">
-            <div className="flex-1 bg-surface-2 rounded-3xl" />
-            <div className="flex-1 bg-surface-2 rounded-3xl" />
+          <div className="flex-1 my-2 battle-stage-grid">
+            <div className="bg-surface-2 rounded-3xl" />
+            <div className="bg-surface-2 rounded-3xl" />
           </div>
           <div className="h-4 w-36 bg-surface-2 rounded mx-auto my-2" />
         </div>
@@ -338,7 +336,7 @@ export function BattleVoteView({ initialContestId, onBack }: BattleVoteViewProps
       className="fixed inset-0 z-30 bg-bg text-ink flex items-center justify-center overflow-hidden font-sans"
     >
       <div
-        className={`w-full max-w-md h-full flex flex-col justify-between px-1.5 sm:px-2 pt-1 pb-1 select-none relative overflow-hidden transition-all duration-200 ${
+        className={`w-full h-full flex flex-col justify-between stage-pad select-none relative overflow-hidden transition-all duration-200 ${
           isTransitioning ? 'opacity-60 scale-[0.99]' : 'opacity-100 scale-100'
         }`}
       >
@@ -394,15 +392,9 @@ export function BattleVoteView({ initialContestId, onBack }: BattleVoteViewProps
           </button>
         </header>
 
-        {/* Sponsor & Prize Pool Strip */}
-        <div className="flex items-center justify-center gap-1.5 py-0.5 px-3 mx-auto my-0.5 rounded-full bg-accent/10 border border-accent/25 text-[10px] font-bold text-accent-soft shadow-sm animate-fade-in shrink-0">
-          <Trophy size={11} className="text-accent" />
-          <span>{(battle as any).sponsorName || 'Alpha Lab & Creator Fund'} · $2,500 Prize Pool</span>
-        </div>
-
-        {/* ── Arena: Two vertically stacked photo cards with central VS badge (Maximizes screen space) ── */}
-        <div className="flex-1 min-h-0 flex flex-col justify-between relative my-1 gap-1.5 bg-transparent border-0">
-          {/* 1. Top Photo Card: Competitor 1 */}
+        {/* ── Arena: Top/Bottom on mobile portrait -> Left/Right side-by-side on desktop & landscape tablet ── */}
+        <div className="flex-1 min-h-0 battle-stage-grid relative my-1 bg-transparent border-0">
+          {/* 1. First Photo Card: Competitor 1 */}
           <div
             role="button"
             tabIndex={0}
@@ -418,42 +410,31 @@ export function BattleVoteView({ initialContestId, onBack }: BattleVoteViewProps
               }
             }}
             aria-label={`Vote for: ${redComp.name}`}
-            className={`relative flex-1 min-h-0 w-full rounded-2xl sm:rounded-3xl overflow-hidden cursor-pointer text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-side-a transition-all duration-300 origin-center border border-line bg-surface ${
+            className={`group relative min-h-0 min-w-0 w-full h-full rounded-2xl md:rounded-[24px] overflow-hidden cursor-pointer text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-side-a transition-all duration-300 origin-center border bg-surface ${
               hasVoted
                 ? userVotedCorner === 'red'
-                  ? 'scale-[0.88] ring-2 ring-side-a shadow-[0_0_30px_rgba(196,165,116,0.35)] z-10'
-                  : 'opacity-70 brightness-[0.7] hover:opacity-85'
+                  ? 'scale-[0.96] md:scale-[0.985] border-side-a ring-2 ring-side-a/85 shadow-[0_0_32px_rgba(196,165,116,0.3)] z-10'
+                  : 'border-line opacity-68 brightness-[0.75] hover:opacity-90'
                 : activeTapCorner === 'red'
-                ? 'scale-[0.98]'
-                : 'hover:brightness-105 active:scale-[0.98]'
+                ? 'border-side-a scale-[0.98]'
+                : 'border-line/90 hover:border-side-a/45 hover:brightness-[1.03] active:scale-[0.985]'
             }`}
           >
-            {/* Selected Badge Top-Left (Only when selected) */}
-            {hasVoted && userVotedCorner === 'red' && (
-              <div className="absolute top-3 left-3 z-10 animate-fade-in">
-                <span
-                  className="px-2.5 py-0.5 rounded-full text-xs font-bold text-accent-fg bg-accent shadow-md inline-flex items-center gap-1.5 border border-accent/40 cursor-pointer transition-colors"
-                  title="Tap again to deselect"
-                >
-                  <Check size={12} strokeWidth={3} />
-                  <span>Selected</span>
-                </span>
-              </div>
-            )}
-
             {/* Photo */}
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={redComp.photoUrl}
               alt={redComp.name}
-              className="w-full h-full object-cover object-center pointer-events-none"
+              className={`w-full h-full object-cover object-center pointer-events-none transition-transform duration-700 ease-out ${
+                userVotedCorner === 'red' ? 'scale-[1.02]' : 'group-hover:scale-[1.035]'
+              }`}
             />
 
-            {/* Bottom Dark Scrim */}
-            <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-transparent pointer-events-none" />
+            {/* Editorial Scrims */}
+            <div className="absolute inset-x-0 bottom-0 h-[44%] bg-gradient-to-t from-[#131110]/95 via-[#131110]/52 to-transparent pointer-events-none" />
 
-            {/* Entry Author Avatar + Handle + Work Title (click opens photo) */}
-            <div className="absolute bottom-3 left-3.5 right-24 z-10">
+            {/* Entry Author Avatar + Handle + Work Title (Unboxed Editorial Typography) */}
+            <div className="absolute bottom-3 left-3.5 right-24 md:bottom-4 md:left-4 md:right-28 z-10">
               <button
                 type="button"
                 onClick={(e) => {
@@ -475,9 +456,6 @@ export function BattleVoteView({ initialContestId, onBack }: BattleVoteViewProps
                     opponentCorner: 'blue',
                     percentage: redComp.percentage.toFixed(1),
                     opponentPercentage: blueComp.percentage.toFixed(1),
-                    sponsorName: (battle as any).sponsorName || 'Alpha Lab & Creator Fund',
-                    sponsorTier: 'Official Contest Sponsor',
-                    prizePool: '$2,500 Prize Pool',
                     socialLinks: authorTag ? {
                       instagram: `https://instagram.com/${authorTag.replace('@', '')}`,
                       telegram: `https://t.me/${authorTag.replace('@', '')}`,
@@ -488,11 +466,11 @@ export function BattleVoteView({ initialContestId, onBack }: BattleVoteViewProps
                     onVote: () => handleVote(redComp),
                   });
                 }}
-                className="group/author flex items-center gap-2 min-w-0 max-w-full text-left rounded-md px-1.5 py-1 -ml-1.5 -mb-1 bg-surface/50 hover:bg-surface/85 active:scale-95 backdrop-blur-xs transition-all cursor-pointer pointer-events-auto border border-transparent hover:border-line shadow-xs"
+                className="group/author flex items-center gap-2.5 min-w-0 max-w-full text-left cursor-pointer pointer-events-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-side-a rounded-md"
                 aria-label={`Inspect ${redComp.name || redComp.author || 'competitor'} photo`}
               >
                 {redComp.author && redComp.authorAvatar && (
-                  <div className="relative w-6 h-6 rounded-full overflow-hidden border border-white/40 shadow-sm shrink-0">
+                  <div className="relative w-7 h-7 md:w-8 md:h-8 rounded-full overflow-hidden border border-side-a/50 shadow-md shrink-0">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={redComp.authorAvatar}
@@ -502,46 +480,47 @@ export function BattleVoteView({ initialContestId, onBack }: BattleVoteViewProps
                   </div>
                 )}
                 <div className="min-w-0">
+                  <span className="text-[15px] sm:text-base md:text-lg font-semibold text-ink font-display [text-shadow:0_2px_12px_rgba(0,0,0,0.92)] truncate block leading-snug group-hover/author:text-side-a transition-colors">
+                    {redComp.name}
+                  </span>
                   {redComp.author && (
-                    <span className="text-xs sm:text-sm font-black text-white drop-shadow-md truncate block leading-tight group-hover/author:text-accent transition-colors">
+                    <span className="text-[11px] sm:text-xs text-ink/75 font-medium [text-shadow:0_1px_8px_rgba(0,0,0,0.88)] truncate block leading-tight mt-0.5">
                       {redComp.author}
                     </span>
                   )}
-                  <span className={`${redComp.author ? 'text-[10px] sm:text-[11px] text-white/80 font-medium mt-0.5' : 'text-sm sm:text-base font-black text-white'} drop-shadow-md truncate block leading-tight tracking-wide group-hover/author:text-accent transition-colors`}>
-                    {redComp.name}
-                  </span>
                 </div>
               </button>
             </div>
 
-            {/* Percentage & Standing (Shown only at bottom after voting: selected is larger and highlighted in accent color) */}
+            {/* Percentage & Standing (Symmetrical Bottom-Right) */}
             {hasVoted && (
-              <div className="absolute bottom-3 right-3.5 z-10 pointer-events-none text-right animate-fade-in">
+              <div className="battle-pct-pos z-10 pointer-events-none text-right animate-fade-in">
                 <span
-                  className={`font-display drop-shadow-md leading-none block transition-all ${
+                  className={`font-display leading-none block tabular-nums [text-shadow:0_2px_14px_rgba(0,0,0,0.9)] transition-all ${
                     userVotedCorner === 'red'
-                      ? 'font-black text-2xl sm:text-3xl text-accent scale-105'
-                      : 'font-bold text-xl sm:text-2xl text-muted'
+                      ? 'font-bold text-2xl sm:text-3xl md:text-4xl text-side-a'
+                      : 'font-semibold text-xl sm:text-2xl md:text-3xl text-ink/75'
                   }`}
                 >
                   {redComp.percentage.toFixed(1)}%
                 </span>
-                <span className="block text-[11px] font-bold text-ink/80 tracking-wide mt-0.5 drop-shadow">
-                  {userVotedCorner === 'red' ? 'Your pick' : 'Live standing'}
+                <span className="block text-[10px] md:text-[11px] font-semibold text-ink/70 tracking-wide mt-0.5 [text-shadow:0_1px_6px_rgba(0,0,0,0.9)]">
+                  {userVotedCorner === 'red' ? 'Your pick' : 'Standing'}
                 </span>
               </div>
             )}
+
           </div>
 
-          {/* 2. Circular "VS" Badge (Centered on the gap between cards) */}
+          {/* 2. Subtle Semi-Transparent "VS" Badge */}
           <div
             aria-hidden="true"
-            className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 w-8 h-8 rounded-full bg-accent text-on-accent font-black text-xs flex items-center justify-center shadow-2xl border-2 border-bg select-none pointer-events-none ring-2 ring-line-strong animate-pulse font-display"
+            className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 w-9 h-9 md:w-10 md:h-10 rounded-full bg-[#131110]/55 backdrop-blur-md text-ink/75 font-semibold text-[11px] md:text-xs flex items-center justify-center border border-accent/30 select-none pointer-events-none font-display tracking-wider"
           >
             VS
           </div>
 
-          {/* 3. Bottom Photo Card: Competitor 2 */}
+          {/* 3. Second Photo Card: Competitor 2 */}
           <div
             role="button"
             tabIndex={0}
@@ -557,42 +536,31 @@ export function BattleVoteView({ initialContestId, onBack }: BattleVoteViewProps
               }
             }}
             aria-label={`Vote for: ${blueComp.name}`}
-            className={`relative flex-1 min-h-0 w-full rounded-2xl sm:rounded-3xl overflow-hidden cursor-pointer text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-side-b transition-all duration-300 origin-center border border-line bg-surface ${
+            className={`group relative min-h-0 min-w-0 w-full h-full rounded-2xl md:rounded-[24px] overflow-hidden cursor-pointer text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-side-b transition-all duration-300 origin-center border bg-surface ${
               hasVoted
                 ? userVotedCorner === 'blue'
-                  ? 'scale-[0.88] ring-2 ring-side-b shadow-[0_0_30px_rgba(138,160,196,0.35)] z-10'
-                  : 'opacity-70 brightness-[0.7] hover:opacity-85'
+                  ? 'scale-[0.96] md:scale-[0.985] border-side-b ring-2 ring-side-b/85 shadow-[0_0_32px_rgba(138,160,196,0.3)] z-10'
+                  : 'border-line opacity-68 brightness-[0.75] hover:opacity-90'
                 : activeTapCorner === 'blue'
-                ? 'scale-[0.98]'
-                : 'hover:brightness-105 active:scale-[0.98]'
+                ? 'border-side-b scale-[0.98]'
+                : 'border-line/90 hover:border-side-b/45 hover:brightness-[1.03] active:scale-[0.985]'
             }`}
           >
-            {/* Selected Badge Top-Left (Only when selected) */}
-            {hasVoted && userVotedCorner === 'blue' && (
-              <div className="absolute top-3 left-3 z-10 animate-fade-in">
-                <span
-                  className="px-2.5 py-0.5 rounded-full text-xs font-bold text-accent-fg bg-accent shadow-md inline-flex items-center gap-1.5 border border-accent/40 cursor-pointer transition-colors"
-                  title="Tap again to deselect"
-                >
-                  <Check size={12} strokeWidth={3} />
-                  <span>Selected</span>
-                </span>
-              </div>
-            )}
-
             {/* Photo */}
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={blueComp.photoUrl}
               alt={blueComp.name}
-              className="w-full h-full object-cover object-center pointer-events-none"
+              className={`w-full h-full object-cover object-center pointer-events-none transition-transform duration-700 ease-out ${
+                userVotedCorner === 'blue' ? 'scale-[1.02]' : 'group-hover:scale-[1.035]'
+              }`}
             />
 
-            {/* Bottom Dark Scrim */}
-            <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-transparent pointer-events-none" />
+            {/* Editorial Scrims */}
+            <div className="absolute inset-x-0 bottom-0 h-[44%] bg-gradient-to-t from-[#131110]/95 via-[#131110]/52 to-transparent pointer-events-none" />
 
-            {/* Entry Author Avatar + Handle + Work Title (click opens photo) */}
-            <div className="absolute bottom-3 left-3.5 right-24 z-10">
+            {/* Entry Author Avatar + Handle + Work Title (Unboxed Editorial Typography) */}
+            <div className="absolute bottom-3 left-3.5 right-24 md:bottom-4 md:left-4 md:right-28 z-10">
               <button
                 type="button"
                 onClick={(e) => {
@@ -614,9 +582,6 @@ export function BattleVoteView({ initialContestId, onBack }: BattleVoteViewProps
                     opponentCorner: 'red',
                     percentage: blueComp.percentage.toFixed(1),
                     opponentPercentage: redComp.percentage.toFixed(1),
-                    sponsorName: (battle as any).sponsorName || 'Alpha Lab & Creator Fund',
-                    sponsorTier: 'Official Contest Sponsor',
-                    prizePool: '$2,500 Prize Pool',
                     socialLinks: authorTag ? {
                       instagram: `https://instagram.com/${authorTag.replace('@', '')}`,
                       telegram: `https://t.me/${authorTag.replace('@', '')}`,
@@ -627,11 +592,11 @@ export function BattleVoteView({ initialContestId, onBack }: BattleVoteViewProps
                     onVote: () => handleVote(blueComp),
                   });
                 }}
-                className="group/author flex items-center gap-2 min-w-0 max-w-full text-left rounded-md px-1.5 py-1 -ml-1.5 -mb-1 bg-surface/50 hover:bg-surface/85 active:scale-95 backdrop-blur-xs transition-all cursor-pointer pointer-events-auto border border-transparent hover:border-line shadow-xs"
+                className="group/author flex items-center gap-2.5 min-w-0 max-w-full text-left cursor-pointer pointer-events-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-side-b rounded-md"
                 aria-label={`Inspect ${blueComp.name || blueComp.author || 'competitor'} photo`}
               >
                 {blueComp.author && blueComp.authorAvatar && (
-                  <div className="relative w-6 h-6 rounded-full overflow-hidden border border-line shadow-sm shrink-0 ring-1 ring-side-b/40">
+                  <div className="relative w-7 h-7 md:w-8 md:h-8 rounded-full overflow-hidden border border-side-b/50 shadow-md shrink-0">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={blueComp.authorAvatar}
@@ -641,42 +606,43 @@ export function BattleVoteView({ initialContestId, onBack }: BattleVoteViewProps
                   </div>
                 )}
                 <div className="min-w-0">
+                  <span className="text-[15px] sm:text-base md:text-lg font-semibold text-ink font-display [text-shadow:0_2px_12px_rgba(0,0,0,0.92)] truncate block leading-snug group-hover/author:text-side-b transition-colors">
+                    {blueComp.name}
+                  </span>
                   {blueComp.author && (
-                    <span className="text-xs sm:text-sm font-bold text-ink drop-shadow-md truncate block leading-tight font-display group-hover/author:text-accent transition-colors">
+                    <span className="text-[11px] sm:text-xs text-ink/75 font-medium [text-shadow:0_1px_8px_rgba(0,0,0,0.88)] truncate block leading-tight mt-0.5">
                       {blueComp.author}
                     </span>
                   )}
-                  <span className={`${blueComp.author ? 'text-[10px] sm:text-[11px] text-muted font-medium mt-0.5' : 'text-sm sm:text-base font-bold text-ink'} drop-shadow-md truncate block leading-tight tracking-wide group-hover/author:text-accent transition-colors`}>
-                    {blueComp.name}
-                  </span>
                 </div>
               </button>
             </div>
 
-            {/* Percentage & Standing (Shown only at bottom after voting: selected is larger and highlighted in accent color) */}
+            {/* Percentage & Standing (Symmetrical Bottom-Right) */}
             {hasVoted && (
-              <div className="absolute bottom-3 right-3.5 z-10 pointer-events-none text-right animate-fade-in">
+              <div className="battle-pct-pos z-10 pointer-events-none text-right animate-fade-in">
                 <span
-                  className={`font-display drop-shadow-md leading-none block transition-all ${
+                  className={`font-display leading-none block tabular-nums [text-shadow:0_2px_14px_rgba(0,0,0,0.9)] transition-all ${
                     userVotedCorner === 'blue'
-                      ? 'font-black text-2xl sm:text-3xl text-accent scale-105'
-                      : 'font-bold text-xl sm:text-2xl text-muted'
+                      ? 'font-bold text-2xl sm:text-3xl md:text-4xl text-side-b'
+                      : 'font-semibold text-xl sm:text-2xl md:text-3xl text-ink/75'
                   }`}
                 >
                   {blueComp.percentage.toFixed(1)}%
                 </span>
-                <span className="block text-[11px] font-bold text-ink/80 tracking-wide mt-0.5 drop-shadow">
-                  {userVotedCorner === 'blue' ? 'Your pick' : 'Live standing'}
+                <span className="block text-[10px] md:text-[11px] font-semibold text-ink/70 tracking-wide mt-0.5 [text-shadow:0_1px_6px_rgba(0,0,0,0.9)]">
+                  {userVotedCorner === 'blue' ? 'Your pick' : 'Standing'}
                 </span>
               </div>
             )}
+
           </div>
         </div>
 
       {/* ── Bottom Section: Viral Sharing Strip & Navigation Controls ── */}
       <footer className="shrink-0 pt-1 pb-1 space-y-1">
         {hasVoted ? (
-          <div className="flex items-center justify-between gap-2 px-1 py-1 rounded-xl bg-surface border border-line animate-fade-in text-xs">
+          <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-surface border border-line animate-fade-in text-xs">
             <div className="flex items-center gap-1.5 min-w-0">
               <Sparkles size={13} className="text-accent shrink-0" />
               <span className="text-[11px] font-bold text-ink truncate">
@@ -722,7 +688,7 @@ export function BattleVoteView({ initialContestId, onBack }: BattleVoteViewProps
                 type="button"
                 onClick={goToNextBattle}
                 aria-label="Next battle"
-                className="px-2.5 h-7 rounded-lg bg-accent-solid hover:bg-accent-hover text-white font-bold text-[11px] flex items-center gap-1 transition-all active:scale-95 ml-1"
+                className="px-2.5 h-7 rounded-lg bg-accent-solid hover:bg-accent-hover text-white font-bold text-[11px] flex items-center gap-1 transition-all active:scale-95 ml-1 whitespace-nowrap"
               >
                 <span>Next</span>
                 <ChevronDown size={14} />
@@ -731,12 +697,12 @@ export function BattleVoteView({ initialContestId, onBack }: BattleVoteViewProps
           </div>
         ) : (
           <div className="flex items-center justify-between text-xs text-muted px-1 py-0.5">
-            <span className="text-[10px] text-faint">Tap a card to vote</span>
+            <span className="text-[11px] text-faint">Tap a photo to cast your vote</span>
             <button
               type="button"
               onClick={goToNextBattle}
               aria-label="Skip to next battle"
-              className="text-[11px] font-semibold text-muted hover:text-ink flex items-center gap-1 transition-colors"
+              className="text-[11px] font-semibold text-muted hover:text-ink flex items-center gap-1 transition-colors whitespace-nowrap"
             >
               <span>Skip duel</span>
               <ChevronDown size={14} />
@@ -746,9 +712,9 @@ export function BattleVoteView({ initialContestId, onBack }: BattleVoteViewProps
 
         {/* Desktop-only keyboard shortcuts helper */}
         <div className="hidden lg:flex items-center justify-center gap-3 text-[10px] text-faint pt-0.5">
-          <span>Keys: <kbd className="px-1 py-0.5 rounded bg-surface-2 text-ink font-mono border border-line">1/A</kbd> Side A</span>
-          <span><kbd className="px-1 py-0.5 rounded bg-surface-2 text-ink font-mono border border-line">2/D</kbd> Side B</span>
-          <span><kbd className="px-1 py-0.5 rounded bg-surface-2 text-ink font-mono border border-line">↓/J</kbd> Next</span>
+          <span>Keys: <kbd className="px-1.5 py-0.5 rounded bg-surface-2 text-ink font-mono border border-line">1/A</kbd> Left</span>
+          <span><kbd className="px-1.5 py-0.5 rounded bg-surface-2 text-ink font-mono border border-line">2/D</kbd> Right</span>
+          <span><kbd className="px-1.5 py-0.5 rounded bg-surface-2 text-ink font-mono border border-line">↓/J</kbd> Next</span>
         </div>
       </footer>
 
