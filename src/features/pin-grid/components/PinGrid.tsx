@@ -1,9 +1,9 @@
 // src/features/pin-grid/components/PinGrid.tsx
-import React, { useEffect, useRef, useMemo, useState } from 'react';
+import React, { useEffect, useRef, useMemo } from 'react';
 import { assign } from '../model/masonry';
 import { useBatchGate } from '../hooks/useBatchGate';
 import { PinCard } from './PinCard';
-import { Loader2 } from 'lucide-react';
+import { LoadingSpinner } from '@/components/common/LoadingSpinner';
 import type { PinItem, ColumnAssignment } from '../model/types';
 
 export interface PinGridProps {
@@ -35,6 +35,7 @@ export function PinGrid({
     revealedPins,
     stragglerPins,
     isBatchLoading,
+    isInitialBatchPending,
     retry,
   } = useBatchGate(pins, { batchSize, onFail });
 
@@ -49,7 +50,6 @@ export function PinGrid({
 
   // 3. Early start sentinel (rootMargin 150% below grid bottom)
   const sentinelRef = useRef<HTMLDivElement>(null);
-  const midBatchSentinelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!onLoadMore || !hasMore) return;
@@ -101,10 +101,27 @@ export function PinGrid({
       role="region"
       aria-label="Masonry Pins Grid"
       aria-busy={isBatchLoading}
-      className={`w-full flex flex-col ${className}`}
+      className={`relative w-full flex flex-col ${className}`}
     >
-      {/* ── Flex Columns Layout ── */}
-      <div className="w-full flex card-gap items-start">
+      {/* Clean centered spinner while the initial visible batch decodes together */}
+      {isInitialBatchPending && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="w-full min-h-[54vh] flex items-center justify-center py-16 animate-fade-in"
+        >
+          <LoadingSpinner size="lg" />
+        </div>
+      )}
+
+      {/* ── Flex Columns Layout (revealed cohesively as a batch, never jagged boxes) ── */}
+      <div
+        className={`w-full flex card-gap items-start transition-opacity duration-300 ease-out ${
+          isInitialBatchPending
+            ? 'opacity-0 pointer-events-none h-0 overflow-hidden'
+            : 'opacity-100'
+        }`}
+      >
         {columnAssignment.columns.map((columnPins, colIdx) => (
           <div
             key={`col-${colIdx}`}
@@ -126,17 +143,14 @@ export function PinGrid({
         ))}
       </div>
 
-      {/* ── Single Centered Loading Spinner While Batch Is Pending ── */}
-      {isBatchLoading && (
+      {/* ── Clean Centered Spinner While Next Infinite-Scroll Batch Loads ── */}
+      {!isInitialBatchPending && (isBatchLoading || isLoadingMore) && (
         <div
           role="status"
           aria-live="polite"
-          className="w-full py-6 flex items-center justify-center animate-fade-in"
+          className="w-full py-8 flex items-center justify-center animate-fade-in"
         >
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-surface-2/90 border border-line text-muted text-xs font-semibold shadow-lg">
-            <Loader2 size={13} className="animate-spin text-accent" />
-            <span>Loading batch...</span>
-          </div>
+          <LoadingSpinner size="sm" />
         </div>
       )}
 

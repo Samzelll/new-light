@@ -6,12 +6,12 @@ import Link from 'next/link';
 import { Pencil, Lock } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { useTrust } from '@/hooks/useTrust';
-import { getMyProfile, updateProfile } from '@/services/profileService';
+import { getMyProfile, updateProfile, type Profile } from '@/services/profileService';
 import { getMyApplications } from '@/services/participantService';
 import { getMyVoteHistory } from '@/services/voteService';
 import { getMySubscriptions, getContestById } from '@/services/contestService';
 import { uploadAvatar, getPublicUrl } from '@/services/storageService';
-import { formatDate, formatPlace } from '@/utils/formatters';
+import { formatDate } from '@/utils/formatters';
 
 import { PageHeader } from '@/components/layout/PageHeader';
 import { PageShell } from '@/components/navigation/PageShell';
@@ -24,15 +24,15 @@ import {
   type ApplicationItem,
   type VoteItem,
   type SubscriptionItem,
+  type ProfileTabKey,
 } from '@/components/profile/ProfileTabs';
 import { EditProfileSheet } from '@/components/profile/EditProfileSheet';
 import { ProfilePageSkeleton } from '@/components/common/Skeletons';
 
-type ProfileTabKey = 'applications' | 'votes' | 'subscriptions';
-
 function resolveTabParam(raw: string | null): ProfileTabKey {
   if (raw === 'votes') return 'votes';
   if (raw === 'following' || raw === 'subscriptions' || raw === 'favorites') return 'subscriptions';
+  if (raw === 'privacy' || raw === 'data') return 'privacy';
   return 'applications';
 }
 
@@ -42,7 +42,7 @@ function ProfilePageContent() {
   const { user, profile: reduxProfile, isAuthenticated, isInitialized, logout } = useAuth();
   const { trustData, loading: trustLoading } = useTrust();
 
-  const [profile, setProfile] = useState<any>(null);
+  const [profile, setProfile] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -70,100 +70,41 @@ function ProfilePageContent() {
       if (prof) {
         setProfile(prof);
       } else if (reduxProfile) {
-        setProfile(reduxProfile);
+        setProfile(reduxProfile as Profile);
       }
 
       const { data: appData } = await getMyApplications();
-      let formattedApps: ApplicationItem[] = [];
+      const formattedApps: ApplicationItem[] = (appData || []).map((item: any, idx: number) => {
+        const contestTitle =
+          item.contests?.title || item.submission_data?.name || `Contest #${idx + 1}`;
+        const isWinner =
+          item.status === 'approved' &&
+          Boolean(item.admin_note?.toLowerCase().includes('winner'));
+        const isVoting =
+          item.contests?.status === 'voting' ||
+          item.contests?.status === 'active' ||
+          item.status === 'approved';
 
-      if (appData && appData.length > 0) {
-        formattedApps = appData.map((item: any, idx: number) => {
-          const contestTitle = item.contests?.title || item.submission_data?.name || `Contest #${idx + 1}`;
-          const isWinner =
-            item.status === 'approved' &&
-            (idx === 1 || item.admin_note?.includes('winner') || contestTitle.includes('MONTH'));
-          const isVoting = item.contests?.status === 'voting' || item.status === 'approved';
-
-          return {
-            id: item.id,
-            contestId: item.contest_id,
-            contestTitle,
-            votesCount: idx === 0 ? 1240 : idx === 1 ? 5302 : 450,
-            rankText: isWinner ? '1st Place' : formatPlace(idx + 2),
-            status: isWinner ? 'winner' : isVoting ? 'voting' : item.status,
-            photoUrl: item.submission_data?.photos?.[0] || null,
-            placeholderColor: 'bg-surface-2',
-          };
-        });
-      }
-
-      if (formattedApps.length === 0) {
-        formattedApps = [
-          {
-            id: 'mock-app-01',
-            contestId: 'contest-glamour',
-            contestTitle: 'Miss Glamour',
-            votesCount: 1240,
-            rankText: '4th Place',
-            status: 'voting',
-            photoUrl: '/img/contests/design_ideas.jpg',
-            placeholderColor: 'bg-surface-2',
-          },
-          {
-            id: 'mock-app-02',
-            contestId: 'contest-photo-month',
-            contestTitle: 'Photo of the Month',
-            votesCount: 5302,
-            rankText: '1st Place',
-            status: 'winner',
-            photoUrl: '/img/contests/writer_pen.jpg',
-            placeholderColor: 'bg-surface-2',
-          },
-        ];
-      }
+        return {
+          id: item.id,
+          contestId: item.contest_id,
+          contestTitle,
+          rankText: isWinner ? 'Winner' : item.status === 'pending' ? 'Under review' : 'Active entry',
+          status: isWinner ? 'winner' : isVoting ? 'voting' : item.status,
+          photoUrl: item.submission_data?.photos?.[0] || null,
+          placeholderColor: 'bg-surface-2',
+        };
+      });
       setApplications(formattedApps);
 
       const { data: vHist } = await getMyVoteHistory();
-      let formattedVotes: VoteItem[] = [];
-      if (vHist && vHist.length > 0) {
-        formattedVotes = vHist.map((v: any) => ({
-          id: v.id,
-          contestId: v.contest_id,
-          contestTitle: v.contests?.title || 'Photo Battle',
-          trustWeight: v.trust_weight || 9.5,
-          dateText: formatDate(v.created_at),
-          photoUrl: v.participants?.submission_data?.photos?.[0] || null,
-        }));
-      }
-
-      if (formattedVotes.length === 0) {
-        formattedVotes = [
-          {
-            id: 'v-01',
-            contestId: 'contest-battle-01',
-            contestTitle: 'Neon Tokyo',
-            trustWeight: 9.5,
-            dateText: 'Sep 28',
-            photoUrl: '/img/contests/tennis_court.jpg',
-          },
-          {
-            id: 'v-02',
-            contestId: 'contest-stars',
-            contestTitle: 'All-Stars Showdown',
-            trustWeight: 8.2,
-            dateText: 'Sep 27',
-            photoUrl: '/img/contests/tennis_balls.jpg',
-          },
-          {
-            id: 'v-03',
-            contestId: 'contest-tennis-night',
-            contestTitle: 'Tennis Open Tournament',
-            trustWeight: 7.8,
-            dateText: 'Sep 25',
-            photoUrl: '/img/contests/design_ideas.jpg',
-          },
-        ];
-      }
+      const formattedVotes: VoteItem[] = (vHist || []).map((v: any) => ({
+        id: v.id,
+        contestId: v.contest_id,
+        contestTitle: v.contests?.title || 'Opinion Battle',
+        dateText: formatDate(v.created_at),
+        photoUrl: v.participants?.submission_data?.photos?.[0] || null,
+      }));
       setVotes(formattedVotes);
 
       const { data: subIds } = await getMySubscriptions();
@@ -181,26 +122,13 @@ function ProfilePageContent() {
           contestTitle: c.title,
           metaText: c.categories?.name ? `Category: ${c.categories.name}` : 'Followed contest',
           statusText:
-            c.status === 'voting'
+            c.status === 'voting' || c.status === 'active'
               ? 'Voting'
               : c.status === 'registration'
               ? 'Registration'
               : 'Completed',
           photoUrl: c.cover_url || null,
         }));
-      }
-
-      if (formattedSubs.length === 0) {
-        formattedSubs = [
-          {
-            id: 'sub-01',
-            contestId: 'contest-tennis-apply',
-            contestTitle: 'Tennis Open Tournament',
-            metaText: 'Category: Street & Sport',
-            statusText: 'Registration',
-            photoUrl: '/img/contests/tennis_balls.jpg',
-          },
-        ];
       }
       setSubscriptions(formattedSubs);
     } catch (err) {
@@ -234,12 +162,16 @@ function ProfilePageContent() {
       });
 
       if (!error && data) {
-        setProfile((prev: any) => ({
-          ...prev,
-          display_name: updates.displayName,
-          bio: updates.bio,
-          show_participations: updates.showParticipations,
-        }));
+        setProfile((prev) =>
+          prev
+            ? {
+                ...prev,
+                display_name: updates.displayName,
+                bio: updates.bio,
+                show_participations: updates.showParticipations,
+              }
+            : data
+        );
       }
     } catch (err) {
       console.error('Failed to update profile:', err);
@@ -256,7 +188,7 @@ function ProfilePageContent() {
       if (!uploadErr && path) {
         const { error: updateErr } = await updateProfile({ avatar_url: path });
         if (!updateErr) {
-          setProfile((prev: any) => ({ ...prev, avatar_url: path }));
+          setProfile((prev) => (prev ? { ...prev, avatar_url: path } : prev));
         }
       }
     } catch (err) {
@@ -286,7 +218,10 @@ function ProfilePageContent() {
     return (
       <div className="min-h-screen bg-bg text-ink flex flex-col">
         <PageHeader title="Profile" backHref="/" />
-        <PageShell size="narrow" className="flex-1 flex flex-col items-center justify-center text-center py-20">
+        <PageShell
+          size="narrow"
+          className="flex-1 flex flex-col items-center justify-center text-center py-20"
+        >
           <div className="w-16 h-16 rounded-2xl bg-surface border border-line flex items-center justify-center text-accent mb-5">
             <Lock size={26} />
           </div>
@@ -294,7 +229,7 @@ function ProfilePageContent() {
             Sign in to view your profile
           </h1>
           <p className="text-sm text-muted max-w-xs mb-6 leading-relaxed">
-            Track your Trust Index, contest entries, voting history, and followed arenas.
+            Track your Trust Tier, contest entries, voting history, and privacy preferences.
           </p>
           <Link
             href="/auth"
@@ -313,13 +248,16 @@ function ProfilePageContent() {
       : getPublicUrl('avatars', profile.avatar_url, { width: 144, quality: 85 })
     : null;
 
-  const trustScore = trustData?.score ?? 950;
-  const userRole = profile?.role || (user as any)?.role || 'user';
-  const votesCount =
-    votes.length > 0 ? (votes.length >= 3 ? 128 : votes.length) : trustData?.contests_voted || 128;
-  const applicationsCount =
-    applications.length > 0 ? (applications.length >= 2 ? 6 : applications.length) : 6;
-  const winsCount = 2;
+  const trustScore = trustData?.score ?? 1;
+  const trustLevel = trustData?.level ?? 'new';
+  const userRole = profile?.role || reduxProfile?.role || 'user';
+  const subscriptionTier = profile?.subscription_tier || 'free';
+  const votesCount = Math.max(votes.length, trustData?.contests_voted || 0);
+  const applicationsCount = applications.length;
+  const winsCount = applications.filter((a) => a.status === 'winner').length;
+  const displayName =
+    profile?.display_name || user?.displayName || user?.email?.split('@')[0] || 'Member';
+  const username = profile?.username || user?.email?.split('@')[0] || 'member';
 
   return (
     <div className="min-h-screen bg-bg text-ink selection:bg-accent/30">
@@ -345,12 +283,14 @@ function ProfilePageContent() {
           <aside className="lg:col-span-4 lg-sticky flex flex-col card-gap">
             <div className="lg:rounded-2xl lg:bg-surface lg:border lg:border-line lg:p-6">
               <ProfileHeader
-                displayName={profile?.display_name || user?.email?.split('@')[0] || 'Alexander'}
-                username={profile?.username || user?.email?.split('@')[0] || 'admin'}
+                displayName={displayName}
+                username={username}
                 role={userRole}
+                subscriptionTier={subscriptionTier}
                 avatarUrl={avatarUrl}
-                bio={profile?.bio ?? 'Lead Coordinator at Opinion Net'}
+                bio={profile?.bio ?? undefined}
                 trustScore={trustScore}
+                trustLevel={trustLevel}
                 onEditClick={() => setIsEditOpen(true)}
                 backHref="/"
                 hideTopBar
@@ -363,11 +303,15 @@ function ProfilePageContent() {
               />
             </div>
 
-            <TrustTierCard score={trustScore} contestsVoted={votesCount} />
+            <TrustTierCard
+              score={trustScore}
+              level={trustLevel}
+              contestsVoted={votesCount}
+            />
             <AdminTools role={userRole} />
           </aside>
 
-          {/* Right Activity Tabs */}
+          {/* Right Activity & Privacy Tabs */}
           <section className="lg:col-span-8">
             <ProfileTabs
               activeTab={activeTab}
@@ -375,6 +319,7 @@ function ProfilePageContent() {
               applications={applications}
               votes={votes}
               subscriptions={subscriptions}
+              userId={user?.id}
             />
           </section>
         </div>
@@ -384,7 +329,7 @@ function ProfilePageContent() {
         isOpen={isEditOpen}
         onClose={() => setIsEditOpen(false)}
         initialData={{
-          displayName: profile?.display_name || user?.email?.split('@')[0] || 'Alexander',
+          displayName,
           bio: profile?.bio || '',
           showParticipations: profile?.show_participations ?? true,
           avatarUrl,

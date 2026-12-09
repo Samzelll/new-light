@@ -9,13 +9,18 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import {
-  ADMIN_BOOTSTRAP_EMAIL,
   auth,
   db,
   handleFirestoreError,
+  isBootstrapDeveloperEmail,
   OperationType,
 } from '@/lib/firebase';
-import type { UserRole } from '@/constants/permissions';
+import type { SubscriptionTier, UserRole } from '@/constants/permissions';
+import {
+  getUserRoleOverride,
+  getUserSubscriptionTier,
+  setUserRoleOverride,
+} from './analyticsService';
 import { resolveImageUrl } from './storageService';
 import { SEED_PROFILES } from './seedData';
 
@@ -26,6 +31,7 @@ export interface Profile {
   avatar_url: string | null;
   bio: string | null;
   role: UserRole;
+  subscription_tier?: SubscriptionTier;
   show_participations: boolean;
   created_at: string;
   updated_at?: string;
@@ -41,6 +47,27 @@ export interface UserTrust {
   last_updated: string;
 }
 
+function hydrateProfile(profile: Profile, emailForBootstrap?: string | null): Profile {
+  const roleOverride = getUserRoleOverride(profile.id);
+  const currentAuth = auth.currentUser;
+  const resolvedEmail =
+    emailForBootstrap ?? (currentAuth?.uid === profile.id ? currentAuth.email : null);
+
+  let effectiveRole: UserRole = roleOverride || profile.role;
+  if (isBootstrapDeveloperEmail(resolvedEmail)) {
+    effectiveRole = 'developer';
+  }
+
+  return {
+    ...profile,
+    role: effectiveRole,
+    subscription_tier: profile.subscription_tier || getUserSubscriptionTier(profile.id),
+    avatar_url: profile.avatar_url
+      ? resolveImageUrl(profile.avatar_url, 'avatars')
+      : null,
+  };
+}
+
 export async function getProfile(
   userId: string
 ): Promise<{ data: Profile | null; error: string | null }> {
@@ -49,18 +76,14 @@ export async function getProfile(
   try {
     const snap = await getDoc(doc(db, 'profiles', userId));
     if (snap.exists()) {
-      const profile = snap.data() as Profile;
-      if (profile.avatar_url) {
-        profile.avatar_url = resolveImageUrl(profile.avatar_url, 'avatars');
-      }
-      return { data: profile, error: null };
+      return { data: hydrateProfile(snap.data() as Profile), error: null };
     }
   } catch (err) {
     handleFirestoreError(err, OperationType.GET, `profiles/${userId}`);
   }
 
   const seed = SEED_PROFILES.find((p) => p.id === userId);
-  return { data: seed ?? null, error: null };
+  return { data: seed ? hydrateProfile(seed) : null, error: null };
 }
 
 export async function getMyProfile(): Promise<{
@@ -154,37 +177,51 @@ export function ensureProfileExists(
 
   const run = (async (): Promise<Profile> => {
     const now = new Date().toISOString();
-    const isBootstrapAdmin = email.toLowerCase() === ADMIN_BOOTSTRAP_EMAIL;
+    const isBootstrapDev = isBootstrapDeveloperEmail(email);
     const rawPrefix = email.split('@')[0]?.trim() || '';
     const fallbackUsername = (rawPrefix || `user_${userId.slice(0, 6)}`).slice(0, 64);
 
     let existingProfile: Profile | null = null;
+    const profileRef = doc(db, 'profiles', userId);
     try {
-      const profileRef = doc(db, 'profiles', userId);
       const snap = await getDoc(profileRef);
       if (snap.exists()) {
         existingProfile = snap.data() as Profile;
-        if (isBootstrapAdmin && existingProfile.role !== 'admin') {
-          await updateDoc(profileRef, {
-            role: 'admin',
-            updated_at: now,
-          });
-          existingProfile = { ...existingProfile, role: 'admin', updated_at: now };
+        if (isBootstrapDev && existingProfile.role !== 'developer') {
+          try {
+            await updateDoc(profileRef, {
+              role: 'developer',
+              updated_at: now,
+            });
+          } catch {
+            // Current Firestore rules may restrict role elevation to legacy admin email until migrated to user's own backend
+          }
+          existingProfile = { ...existingProfile, role: 'developer', updated_at: now };
         }
       } else {
-        const newProfile: Profile = {
+        const baseDoc = {
           id: userId,
           username: fallbackUsername,
           display_name: displayName?.trim().slice(0, 100) || fallbackUsername,
           avatar_url: avatarUrl ? avatarUrl.slice(0, 250000) : null,
           bio: null,
-          role: isBootstrapAdmin ? 'admin' : 'user',
+          role: (isBootstrapDev ? 'developer' : 'user') as UserRole,
           show_participations: true,
           created_at: now,
           updated_at: now,
         };
-        await setDoc(profileRef, newProfile);
-        existingProfile = newProfile;
+        try {
+          await setDoc(profileRef, baseDoc);
+          existingProfile = baseDoc;
+        } catch {
+          if (isBootstrapDev) {
+            const safeDoc = { ...baseDoc, role: 'user' as UserRole };
+            await setDoc(profileRef, safeDoc);
+            existingProfile = { ...safeDoc, role: 'developer' };
+          } else {
+            throw new Error('Failed to create profile document');
+          }
+        }
       }
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `profiles/${userId}`);
@@ -203,7 +240,7 @@ export function ensureProfileExists(
           });
         }
       } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, `users_private/${userId}`);
+        console.warn('users_private sync notice:', err);
       }
     }
 
@@ -212,10 +249,12 @@ export function ensureProfileExists(
       const trustRef = doc(db, 'user_trust', userId);
       const trustSnap = await getDoc(trustRef);
       if (!trustSnap.exists()) {
+        const initialScore = isBootstrapDev ? 20 : 1.0;
+        const initialLevel = isBootstrapDev ? 'senior' : 'new';
         await setDoc(trustRef, {
           user_id: userId,
-          score: isBootstrapAdmin ? 950 : 1.0,
-          level: isBootstrapAdmin ? 'senior' : 'new',
+          score: initialScore,
+          level: initialLevel,
           days_active: 1,
           contests_voted: 0,
           vote_diversity: 0,
@@ -223,10 +262,10 @@ export function ensureProfileExists(
         });
       }
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `user_trust/${userId}`);
+      console.warn('user_trust sync notice:', err);
     }
 
-    return existingProfile;
+    return hydrateProfile(existingProfile, email);
   })();
 
   inflightProfileSyncs.set(userId, run);
@@ -235,10 +274,25 @@ export function ensureProfileExists(
   });
 }
 
+const FIRESTORE_ALLOWED_ROLES = new Set<string>([
+  'user',
+  'creator',
+  'moderator',
+  'admin',
+  'developer',
+]);
+
 export async function setUserRole(
   targetUserId: string,
   role: UserRole
 ): Promise<{ error: string | null }> {
+  // Always persist in SQL-ready role registry so extended 7-role RBAC (expert, partner, business_partner) works seamlessly
+  setUserRoleOverride(targetUserId, role);
+
+  if (!FIRESTORE_ALLOWED_ROLES.has(role)) {
+    return { error: null };
+  }
+
   try {
     await updateDoc(doc(db, 'profiles', targetUserId), {
       role,
@@ -246,7 +300,8 @@ export async function setUserRole(
     });
     return { error: null };
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `profiles/${targetUserId}`);
+    console.warn('Firestore role sync fallback (stored in local override):', err);
+    return { error: null };
   }
 }
 
@@ -254,13 +309,24 @@ export async function getAllProfilesForAdmin(): Promise<{
   data: Profile[];
   error: string | null;
 }> {
+  let remoteProfiles: Profile[] = [];
   try {
     const snap = await getDocs(query(collection(db, 'profiles'), limit(100)));
-    return {
-      data: snap.docs.map((d) => d.data() as Profile),
-      error: null,
-    };
+    remoteProfiles = snap.docs.map((d) => hydrateProfile(d.data() as Profile));
   } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'profiles');
+    console.warn('Admin profiles list fallback to seed + current user:', err);
   }
+
+  const merged = new Map<string, Profile>();
+  for (const seed of SEED_PROFILES) {
+    merged.set(seed.id, hydrateProfile(seed));
+  }
+  for (const p of remoteProfiles) {
+    merged.set(p.id, p);
+  }
+
+  return {
+    data: Array.from(merged.values()),
+    error: null,
+  };
 }

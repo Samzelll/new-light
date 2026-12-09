@@ -1,5 +1,5 @@
-import { ContestDetailSkeleton } from '@/components/common/Skeletons';
+import { PageLoader } from '@/components/common/LoadingSpinner';
 
 export default function ContestLoading() {
-  return <ContestDetailSkeleton />;
+  return <PageLoader fullScreen />;
 }

@@ -1,12 +1,15 @@
 // src/features/pin-grid/components/PinCard.tsx
 'use client';
 
-import React, { memo } from 'react';
+import React, { memo, useState, useCallback, useRef } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { photoLoader } from '@/perf/imageUrls';
 import { RotateCcw, ImageOff, Star } from 'lucide-react';
+import { startNavigationProgress } from '@/components/navigation/NavigationProgress';
+import { prefetchContestById } from '@/services/contestService';
+import { warmImageUrls } from '@/hooks/useCohesiveImageGroup';
 import type { PinItem, PinStatus } from '../model/types';
 
 export interface PinCardProps {
@@ -29,6 +32,23 @@ export const PinCard = memo(function PinCard({
   onClick,
 }: PinCardProps) {
   const router = useRouter();
+  const [isOpening, setIsOpening] = useState(false);
+  const prefetchedRef = useRef(false);
+
+  const warmRouteAndData = useCallback(() => {
+    if (prefetchedRef.current) return;
+    prefetchedRef.current = true;
+
+    if (pin.href) {
+      router.prefetch(pin.href);
+    }
+    if (pin.id) {
+      void prefetchContestById(pin.id);
+    }
+    if (pin.photo) {
+      warmImageUrls([pin.photo]);
+    }
+  }, [pin.href, pin.id, pin.photo, router]);
 
   // If failed and hide requested, hide card completely
   if (status === 'failed' && onFail === 'hide') {
@@ -40,46 +60,39 @@ export const PinCard = memo(function PinCard({
   const aspectRatio = hasDimensions ? `${pin.width} / ${pin.height}` : '4 / 5';
 
   const isFailed = status === 'failed';
-  const isShimmering = !isRevealed && !isFailed;
+  const transitionDurationClass = isStraggler ? 'duration-[180ms]' : 'duration-[260ms]';
 
-  // Transition durations: 180ms for stragglers, 240ms for synchronized batch
-  const transitionDurationClass = isStraggler ? 'duration-[180ms]' : 'duration-[240ms]';
+  const handleCardPress = () => {
+    if (!isRevealed) return;
+    if (onClick) {
+      onClick(pin);
+      return;
+    }
+    if (pin.href) {
+      startNavigationProgress();
+      setIsOpening(true);
+    }
+  };
 
   const cardContent = (
     <article
       data-pin-id={pin.id}
       aria-hidden={!isRevealed}
-      className={`group relative w-full rounded-xl overflow-hidden border border-line/80 bg-surface select-none [content-visibility:auto] [contain-intrinsic-size:auto_340px] transition-all duration-200 ${
-        isRevealed ? 'hover:border-accent/60 active:scale-[0.99]' : ''
-      }`}
+      className={`group relative w-full rounded-2xl md:rounded-[22px] overflow-hidden border border-line/80 bg-surface select-none [content-visibility:auto] [contain-intrinsic-size:auto_340px] transition-all duration-200 ${
+        isRevealed ? 'hover:border-accent/60 active:scale-[0.985]' : ''
+      } ${isOpening ? 'border-accent/70 ring-1 ring-accent/50' : ''}`}
       style={{
         backgroundColor: pin.dominantColor || '#1c1917',
       }}
-      onClick={() => {
-        if (isRevealed && onClick) {
-          onClick(pin);
-        }
-      }}
+      onClick={handleCardPress}
     >
       {/* ── Frame Layer (Aspect Ratio Reserved Container) ── */}
-      <div
-        className="relative w-full overflow-hidden"
-        style={{ aspectRatio }}
-      >
-        {/* Shimmer overlay while pending */}
-        {isShimmering && (
-          <div className="absolute inset-0 z-10 pointer-events-none overflow-hidden">
-            <div className="absolute inset-0 -translate-x-full pin-shimmer-beam bg-gradient-to-r from-transparent via-line/40 to-transparent" />
-          </div>
-        )}
-
+      <div className="relative w-full overflow-hidden" style={{ aspectRatio }}>
         {/* ── Failure Placeholder State ── */}
         {isFailed && (
           <div className="absolute inset-0 z-20 flex flex-col items-center justify-center p-3 text-center bg-surface/90 backdrop-blur-xs">
             <ImageOff size={22} className="text-muted mb-1.5" />
-            <span className="text-xs font-medium text-muted mb-2">
-              Failed to load
-            </span>
+            <span className="text-xs font-medium text-muted mb-2">Failed to load</span>
             {onRetry && (
               <button
                 type="button"
@@ -115,7 +128,7 @@ export const PinCard = memo(function PinCard({
               blurDataURL={pin.blurDataURL}
               referrerPolicy="no-referrer"
               className={`object-cover object-center transition-transform ${transitionDurationClass} ease-out ${
-                isRevealed ? 'scale-100' : 'scale-[1.015]'
+                isRevealed ? 'scale-100' : 'scale-[1.012]'
               } group-hover:scale-[1.04]`}
             />
           )}
@@ -149,10 +162,17 @@ export const PinCard = memo(function PinCard({
             ) : null}
           </div>
 
+          {/* Instant tap opening indicator */}
+          {isOpening && (
+            <div className="absolute inset-0 z-20 bg-[#131110]/45 backdrop-blur-[1px] flex items-center justify-center animate-fade-in">
+              <span className="w-7 h-7 rounded-full border-2 border-line-strong border-t-accent animate-spin [animation-duration:700ms]" />
+            </div>
+          )}
+
           {/* Spacer */}
           <div className="flex-1" />
 
-          {/* Bottom Editorial Caption — Soft translucent gradient scrim with larger, high-legibility type */}
+          {/* Bottom Editorial Caption */}
           <div className="relative z-10 bg-gradient-to-t from-[#131110]/85 via-[#131110]/52 to-transparent pt-10 px-3 pb-2.5 sm:px-3.5 sm:pb-3.5 pointer-events-none">
             <h3
               className="font-display text-[15px] sm:text-[16px] lg:text-[17px] font-semibold text-ink leading-[1.25] line-clamp-2 drop-shadow-[0_1px_4px_rgba(0,0,0,0.7)]"
@@ -171,19 +191,16 @@ export const PinCard = memo(function PinCard({
     </article>
   );
 
-  // If pin has an href and no custom onClick, wrap in Link with hover/touch prefetch
+  // If pin has an href and no custom onClick, wrap in Link with hover/touch/focus route + data prefetch
   if (pin.href && !onClick) {
-    const warmHref = () => {
-      if (pin.href) router.prefetch(pin.href);
-    };
     return (
       <Link
         href={pin.href}
         prefetch={true}
-        onMouseEnter={warmHref}
-        onTouchStart={warmHref}
-        onFocus={warmHref}
-        className="block w-full focus:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-xl"
+        onMouseEnter={warmRouteAndData}
+        onTouchStart={warmRouteAndData}
+        onFocus={warmRouteAndData}
+        className="block w-full focus:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-2xl md:rounded-[22px]"
       >
         {cardContent}
       </Link>

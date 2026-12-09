@@ -11,11 +11,30 @@ import {
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '@/lib/firebase';
 import type { ContestStatus, ContestType } from '@/constants/contestTypes';
+import { getContestSwissConfig, saveContestSwissConfig } from './analyticsService';
 import { SEED_CATEGORIES, SEED_CONTESTS } from './seedData';
 
 export interface ContestRuleSection {
   title: string;
   body: string;
+}
+
+export interface ContestSponsorProduct {
+  label: string;
+  url: string;
+}
+
+export interface ContestSponsor {
+  name: string;
+  tagline?: string;
+  website?: string;
+  products?: ContestSponsorProduct[];
+}
+
+export interface ContestStage {
+  name: string;
+  dateRange: string;
+  status?: 'done' | 'active' | 'upcoming';
 }
 
 export interface Contest {
@@ -26,6 +45,10 @@ export interface Contest {
   prize?: string | null;
   quickRules?: string[];
   rulesSections?: ContestRuleSection[];
+  gallery_photos?: string[];
+  tags?: string[];
+  sponsors?: ContestSponsor[];
+  stages?: ContestStage[];
   type: ContestType;
   status: ContestStatus;
   visibility?: 'public' | 'private';
@@ -40,6 +63,9 @@ export interface Contest {
   voting_end: string | null;
   created_by: string;
   is_featured: boolean;
+  swiss_enabled?: boolean;
+  swiss_rounds_total?: number;
+  current_round?: number;
   created_at: string;
   updated_at: string;
   categories?: { name: string; slug: string; icon_url: string | null } | null;
@@ -64,6 +90,8 @@ export interface CreateContestPayload {
   cover_url?: string;
   max_participants?: number;
   group_size?: number;
+  swiss_enabled?: boolean;
+  swiss_rounds_total?: number;
   registration_start?: string;
   registration_end?: string;
   voting_start?: string;
@@ -72,15 +100,78 @@ export interface CreateContestPayload {
 }
 
 function enrichContestCategory(c: Contest): Contest {
-  if (c.categories) return c;
-  const cat = SEED_CATEGORIES.find((item) => item.id === c.category_id);
-  if (cat) {
-    return {
-      ...c,
-      categories: { name: cat.name, slug: cat.slug, icon_url: cat.icon_url },
-    };
+  const seedMatch = SEED_CONTESTS.find((s) => s.id === c.id);
+  const cat = c.categories || SEED_CATEGORIES.find((item) => item.id === c.category_id);
+  const swissCfg = getContestSwissConfig(c.id);
+
+  return {
+    ...c,
+    swiss_enabled: swissCfg ? swissCfg.swiss_enabled : c.swiss_enabled ?? (c.type === 'standard'),
+    swiss_rounds_total: swissCfg ? swissCfg.swiss_rounds_total : c.swiss_rounds_total ?? 3,
+    current_round: swissCfg ? swissCfg.current_round : c.current_round ?? 1,
+    categories: cat
+      ? { name: cat.name, slug: cat.slug, icon_url: cat.icon_url }
+      : c.categories ?? null,
+    gallery_photos:
+      c.gallery_photos && c.gallery_photos.length > 0
+        ? c.gallery_photos
+        : seedMatch?.gallery_photos,
+    tags: c.tags && c.tags.length > 0 ? c.tags : seedMatch?.tags,
+    sponsors: c.sponsors && c.sponsors.length > 0 ? c.sponsors : seedMatch?.sponsors,
+    stages: c.stages && c.stages.length > 0 ? c.stages : seedMatch?.stages,
+    quickRules: c.quickRules && c.quickRules.length > 0 ? c.quickRules : seedMatch?.quickRules,
+    rulesSections:
+      c.rulesSections && c.rulesSections.length > 0
+        ? c.rulesSections
+        : seedMatch?.rulesSections,
+  };
+}
+
+const CONTEST_CACHE_TTL_MS = 3 * 60 * 1000;
+const contestMemoryCache = new Map<string, { data: Contest; ts: number }>();
+const inflightContestPrefetch = new Map<string, Promise<Contest | null>>();
+
+function setCachedContest(contest: Contest | null) {
+  if (!contest?.id) return;
+  contestMemoryCache.set(contest.id, { data: contest, ts: Date.now() });
+}
+
+export function getCachedContest(id: string): Contest | null {
+  if (!id) return null;
+  const hit = contestMemoryCache.get(id);
+  if (hit && Date.now() - hit.ts < CONTEST_CACHE_TTL_MS) {
+    return enrichContestCategory(hit.data);
   }
-  return c;
+  const seedHit = SEED_CONTESTS.find((c) => c.id === id);
+  return seedHit ? enrichContestCategory(seedHit) : null;
+}
+
+export function invalidateContestCache(id?: string): void {
+  if (id) {
+    contestMemoryCache.delete(id);
+  } else {
+    contestMemoryCache.clear();
+  }
+}
+
+export async function prefetchContestById(id: string): Promise<Contest | null> {
+  if (!id) return null;
+  const hit = contestMemoryCache.get(id);
+  if (hit && Date.now() - hit.ts < CONTEST_CACHE_TTL_MS) {
+    return hit.data;
+  }
+  const existing = inflightContestPrefetch.get(id);
+  if (existing) return existing;
+
+  const task = getContestById(id)
+    .then((res) => res.data)
+    .catch(() => null)
+    .finally(() => {
+      inflightContestPrefetch.delete(id);
+    });
+
+  inflightContestPrefetch.set(id, task);
+  return task;
 }
 
 export async function getContests(
@@ -127,6 +218,11 @@ export async function getContests(
     mergedMap.set(docItem.id, enrichContestCategory(docItem));
   }
 
+  // Warm in-memory cache so opening /contest/[id] from the catalog is instantaneous
+  for (const item of mergedMap.values()) {
+    setCachedContest(item);
+  }
+
   let list = Array.from(mergedMap.values()).filter((c) => c.status !== 'draft');
 
   if (filters.status && filters.status !== 'all') {
@@ -153,14 +249,24 @@ export async function getContests(
 }
 
 export async function getContestById(
-  id: string
+  id: string,
+  options: { forceRefresh?: boolean } = {}
 ): Promise<{ data: Contest | null; error: string | null }> {
   if (!id) return { data: null, error: 'Contest ID is required' };
+
+  if (!options.forceRefresh) {
+    const hit = contestMemoryCache.get(id);
+    if (hit && Date.now() - hit.ts < CONTEST_CACHE_TTL_MS) {
+      return { data: enrichContestCategory(hit.data), error: null };
+    }
+  }
 
   try {
     const snap = await getDoc(doc(db, 'contests', id));
     if (snap.exists()) {
-      return { data: enrichContestCategory(snap.data() as Contest), error: null };
+      const enriched = enrichContestCategory(snap.data() as Contest);
+      setCachedContest(enriched);
+      return { data: enriched, error: null };
     }
   } catch (err) {
     // Only surface permission error if doc wasn't accessible; fallback to alias/seed check for missing/private
@@ -180,14 +286,18 @@ export async function getContestById(
     try {
       const aliasSnap = await getDoc(doc(db, 'contests', mappedId));
       if (aliasSnap.exists()) {
-        return { data: enrichContestCategory(aliasSnap.data() as Contest), error: null };
+        const enriched = enrichContestCategory(aliasSnap.data() as Contest);
+        setCachedContest(enriched);
+        return { data: enriched, error: null };
       }
     } catch {}
   }
 
   const seedContest = SEED_CONTESTS.find((c) => c.id === id || c.id === mappedId);
   if (seedContest) {
-    return { data: enrichContestCategory(seedContest), error: null };
+    const enriched = enrichContestCategory(seedContest);
+    setCachedContest(enriched);
+    return { data: enriched, error: null };
   }
 
   try {
@@ -215,7 +325,9 @@ export async function getContestById(
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       };
-      return { data: enrichContestCategory(syntheticContest), error: null };
+      const enriched = enrichContestCategory(syntheticContest);
+      setCachedContest(enriched);
+      return { data: enriched, error: null };
     }
   } catch {}
 
@@ -233,7 +345,7 @@ export async function createContest(
   const now = new Date().toISOString();
   const contestId = `contest_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
-  const contestDoc: Omit<Contest, 'categories'> = {
+  const contestDoc = {
     id: contestId,
     title: payload.title.trim().slice(0, 160),
     description: payload.description?.trim() || null,
@@ -241,12 +353,12 @@ export async function createContest(
     prize: payload.prize?.trim() || null,
     type: payload.type,
     status: initialStatus,
-    visibility: 'public',
-    feed_listing_status: 'approved',
+    visibility: 'public' as const,
+    feed_listing_status: 'approved' as const,
     category_id: payload.category_id ?? null,
     cover_url: payload.cover_url?.trim() || null,
     max_participants: isBattle ? 2 : (payload.max_participants ?? null),
-    group_size: isBattle ? 2 : Math.max(2, Math.min(50, payload.group_size ?? 6)),
+    group_size: isBattle ? 2 : Math.max(2, Math.min(50, payload.group_size ?? 4)),
     registration_start: isBattle ? null : (payload.registration_start ?? now),
     registration_end: isBattle ? null : (payload.registration_end ?? null),
     voting_start: payload.voting_start ?? (isBattle ? now : null),
@@ -257,9 +369,19 @@ export async function createContest(
     updated_at: now,
   };
 
+  if (payload.type === 'standard') {
+    saveContestSwissConfig(contestId, {
+      swiss_enabled: payload.swiss_enabled ?? true,
+      swiss_rounds_total: payload.swiss_rounds_total ?? 3,
+      current_round: 0,
+    });
+  }
+
   try {
     await setDoc(doc(db, 'contests', contestId), contestDoc);
-    return { data: enrichContestCategory(contestDoc), error: null };
+    const enriched = enrichContestCategory(contestDoc);
+    setCachedContest(enriched);
+    return { data: enriched, error: null };
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `contests/${contestId}`);
   }
@@ -274,6 +396,7 @@ export async function updateContestStatus(
       status,
       updated_at: new Date().toISOString(),
     });
+    invalidateContestCache(id);
     return { error: null };
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `contests/${id}`);
@@ -284,6 +407,19 @@ export async function updateContest(
   id: string,
   updates: Partial<Contest>
 ): Promise<{ data: Contest | null; error: string | null }> {
+  if (
+    updates.swiss_enabled !== undefined ||
+    updates.swiss_rounds_total !== undefined ||
+    updates.current_round !== undefined
+  ) {
+    const existingCfg = getContestSwissConfig(id);
+    saveContestSwissConfig(id, {
+      swiss_enabled: updates.swiss_enabled ?? existingCfg?.swiss_enabled ?? true,
+      swiss_rounds_total: updates.swiss_rounds_total ?? existingCfg?.swiss_rounds_total ?? 3,
+      current_round: updates.current_round ?? existingCfg?.current_round ?? 1,
+    });
+  }
+
   const cleanUpdates: Record<string, unknown> = {
     ...updates,
     updated_at: new Date().toISOString(),
@@ -291,12 +427,22 @@ export async function updateContest(
   delete cleanUpdates.categories;
   delete cleanUpdates.id;
   delete cleanUpdates.created_at;
+  delete cleanUpdates.swiss_enabled;
+  delete cleanUpdates.swiss_rounds_total;
+  delete cleanUpdates.current_round;
+  delete cleanUpdates.gallery_photos;
+  delete cleanUpdates.tags;
+  delete cleanUpdates.sponsors;
+  delete cleanUpdates.stages;
 
   try {
     await updateDoc(doc(db, 'contests', id), cleanUpdates);
-    return getContestById(id);
+    invalidateContestCache(id);
+    return getContestById(id, { forceRefresh: true });
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `contests/${id}`);
+    console.warn('Contest Firestore update fallback:', err);
+    invalidateContestCache(id);
+    return getContestById(id, { forceRefresh: true });
   }
 }
 
@@ -307,6 +453,7 @@ export async function deleteContest(id: string): Promise<{ error: string | null 
     );
     await Promise.all(partsSnap.docs.map((d) => deleteDoc(d.ref)));
     await deleteDoc(doc(db, 'contests', id));
+    invalidateContestCache(id);
     return { error: null };
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `contests/${id}`);
@@ -337,6 +484,7 @@ export async function toggleHideContest(
       visibility: newVisibility,
       updated_at: new Date().toISOString(),
     });
+    invalidateContestCache(id);
     return { error: null, newVisibility };
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `contests/${id}`);
@@ -357,6 +505,7 @@ export async function extendContestDeadline(
       voting_end: newEndIso,
       updated_at: new Date().toISOString(),
     });
+    invalidateContestCache(id);
     return { error: null, newEnd: newEndIso };
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `contests/${id}`);

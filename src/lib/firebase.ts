@@ -13,6 +13,15 @@ import {
 import firebaseConfig from '../../firebase-applet-config.json';
 
 export const ADMIN_BOOTSTRAP_EMAIL = 'triumlabsgroup@gmail.com';
+export const DEVELOPER_BOOTSTRAP_EMAILS = [
+  'zelenkovjamelia@gmail.com',
+  'triumlabsgroup@gmail.com',
+];
+
+export function isBootstrapDeveloperEmail(email?: string | null): boolean {
+  if (!email) return false;
+  return DEVELOPER_BOOTSTRAP_EMAILS.includes(email.trim().toLowerCase());
+}
 
 const app: FirebaseApp = getApps().length ? getApp() : initializeApp(firebaseConfig);
 

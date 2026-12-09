@@ -24,6 +24,19 @@ import { useAuth } from '@/hooks/useAuth';
 import { createContest, getCategories } from '@/services/contestService';
 import { addBattleParticipants } from '@/services/participantService';
 import { uploadContestCover, uploadSubmissionPhoto } from '@/services/storageService';
+import {
+  canViewHiddenAnalyticsTags,
+} from '@/constants/permissions';
+import {
+  logAdminAction,
+  saveContestAnalyticsMeta,
+} from '@/services/analyticsService';
+import {
+  ANALYTICS_DOMAIN_LABELS,
+  CONTEST_PURPOSE_LABELS,
+  type AnalyticsDomain,
+  type ContestPurpose,
+} from '@/types/analytics';
 import type { ContestType, ContestStatus } from '@/constants/contestTypes';
 
 interface CategoryItem {
@@ -51,7 +64,8 @@ const SIDE_B_SAMPLES = [
 
 export default function CreateContestPage() {
   const router = useRouter();
-  const { isAuthenticated, isInitialized } = useAuth();
+  const { user, profile, isAuthenticated, isInitialized } = useAuth();
+  const canConfigureDevAnalytics = canViewHiddenAnalyticsTags(profile?.role);
 
   const [selectedFormat, setSelectedFormat] = useState<'battle' | 'standard'>('battle');
 
@@ -72,10 +86,23 @@ export default function CreateContestPage() {
   const [greenAuthor, setGreenAuthor] = useState('');
   const [greenPhoto, setGreenPhoto] = useState('/img/contests/design_ideas.jpg');
 
-  const [groupSize, setGroupSize] = useState(6);
+  // Swiss System config (Standard multi-round contests only, groups of 4)
+  const [groupSize, setGroupSize] = useState(4);
+  const [swissEnabled, setSwissEnabled] = useState(true);
+  const [swissRoundsTotal, setSwissRoundsTotal] = useState(3);
   const [maxParticipants, setMaxParticipants] = useState<number | ''>(48);
   const [standardStatus, setStandardStatus] = useState<ContestStatus>('registration');
   const [standardStep, setStandardStep] = useState<1 | 2>(1);
+
+  // Developer/Admin Hidden Analytics Classification
+  const [devAnalyticsOpen, setDevAnalyticsOpen] = useState(false);
+  const [purpose, setPurpose] = useState<ContestPurpose>('community_battle');
+  const [analyticsEnabled, setAnalyticsEnabled] = useState(false);
+  const [analyticsDomain, setAnalyticsDomain] = useState<AnalyticsDomain>('food_beverage');
+  const [signalDimension, setSignalDimension] = useState('');
+  const [hiddenDevTagsInput, setHiddenDevTagsInput] = useState('');
+  const [sideATrait, setSideATrait] = useState('');
+  const [sideBTrait, setSideBTrait] = useState('');
 
   const [isLoading, setIsLoading] = useState(false);
   const [formNotice, setFormNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
@@ -159,7 +186,9 @@ export default function CreateContestPage() {
         type: finalType,
         status: finalStatus,
         cover_url: coverUrl.trim() || (selectedFormat === 'battle' ? redPhoto : undefined),
-        group_size: selectedFormat === 'battle' ? 2 : groupSize,
+        group_size: selectedFormat === 'battle' ? 2 : swissEnabled ? 4 : groupSize,
+        swiss_enabled: selectedFormat === 'standard' ? swissEnabled : false,
+        swiss_rounds_total: selectedFormat === 'standard' && swissEnabled ? swissRoundsTotal : undefined,
         max_participants:
           selectedFormat === 'battle'
             ? 2
@@ -192,6 +221,37 @@ export default function CreateContestPage() {
           ];
 
           await addBattleParticipants(data.id, competitors);
+        }
+
+        if (canConfigureDevAnalytics && (analyticsEnabled || purpose !== 'community_battle' || hiddenDevTagsInput.trim())) {
+          const parsedTags = hiddenDevTagsInput
+            .split(',')
+            .map((t) => t.trim().toLowerCase())
+            .filter(Boolean);
+          saveContestAnalyticsMeta(data.id, {
+            purpose,
+            analytics_enabled: analyticsEnabled,
+            analytics_domain: analyticsEnabled ? analyticsDomain : null,
+            signal_dimension: analyticsEnabled ? signalDimension.trim() || null : null,
+            hidden_dev_tags: parsedTags,
+            side_a_trait: selectedFormat === 'battle' ? sideATrait.trim() || null : null,
+            side_b_trait: selectedFormat === 'battle' ? sideBTrait.trim() || null : null,
+          });
+          if (user?.id && profile?.role) {
+            logAdminAction({
+              actor_id: user.id,
+              actor_role: profile.role,
+              action: 'create_contest_with_analytics',
+              target_type: 'contest',
+              target_id: data.id,
+              details: {
+                title: data.title,
+                purpose,
+                analyticsEnabled,
+                signalDimension: signalDimension.trim() || null,
+              },
+            });
+          }
         }
 
         setFormNotice({
@@ -596,6 +656,125 @@ export default function CreateContestPage() {
                 </div>
               </section>
 
+              {/* Developer/Admin Hidden Analytics Classification */}
+              {canConfigureDevAnalytics && (
+                <section className="p-5 sm:p-6 rounded-2xl bg-surface border border-accent/35 space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h3 className="font-display text-sm sm:text-base font-bold text-ink">
+                        Developer Research &amp; Hidden Analytics Classification
+                      </h3>
+                      <p className="text-xs text-muted mt-0.5">
+                        Strictly invisible to regular users &amp; business partners. Only records signals for opted-in voters.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setDevAnalyticsOpen((prev) => !prev)}
+                      className="px-3.5 py-2 rounded-xl bg-surface-2 border border-line text-xs font-semibold text-accent-soft hover:text-ink shrink-0"
+                    >
+                      {devAnalyticsOpen ? 'Hide' : 'Configure'}
+                    </button>
+                  </div>
+
+                  {devAnalyticsOpen && (
+                    <div className="space-y-4 pt-3 border-t border-line">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                          <label className={LABEL_CLASS}>Contest Purpose</label>
+                          <select
+                            value={purpose}
+                            onChange={(e) => {
+                              const next = e.target.value as ContestPurpose;
+                              setPurpose(next);
+                              if (next === 'research_preference') setAnalyticsEnabled(true);
+                            }}
+                            className={INPUT_CLASS}
+                          >
+                            {Object.entries(CONTEST_PURPOSE_LABELS).map(([k, lbl]) => (
+                              <option key={k} value={k}>
+                                {lbl}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className={LABEL_CLASS}>Analytics Domain</label>
+                          <select
+                            value={analyticsDomain}
+                            onChange={(e) => setAnalyticsDomain(e.target.value as AnalyticsDomain)}
+                            className={INPUT_CLASS}
+                          >
+                            {Object.entries(ANALYTICS_DOMAIN_LABELS).map(([k, lbl]) => (
+                              <option key={k} value={k}>
+                                {lbl}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      <label className="flex items-center gap-3 cursor-pointer text-sm text-ink font-medium">
+                        <input
+                          type="checkbox"
+                          checked={analyticsEnabled}
+                          onChange={(e) => setAnalyticsEnabled(e.target.checked)}
+                          className="h-4 w-4 accent-[#c9a87c] rounded"
+                        />
+                        <span>Collect consented user preference signals from votes</span>
+                      </label>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                          <label className={LABEL_CLASS}>Signal Dimension</label>
+                          <input
+                            type="text"
+                            value={signalDimension}
+                            onChange={(e) => setSignalDimension(e.target.value)}
+                            placeholder="e.g. fast_food_brand"
+                            className={INPUT_CLASS}
+                          />
+                        </div>
+                        <div>
+                          <label className={LABEL_CLASS}>Hidden Dev Tags (comma-separated)</label>
+                          <input
+                            type="text"
+                            value={hiddenDevTagsInput}
+                            onChange={(e) => setHiddenDevTagsInput(e.target.value)}
+                            placeholder="qsr, brand_affinity_q4"
+                            className={INPUT_CLASS}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                          <label className={LABEL_CLASS}>Side A Trait Key</label>
+                          <input
+                            type="text"
+                            value={sideATrait}
+                            onChange={(e) => setSideATrait(e.target.value)}
+                            placeholder="e.g. mcdonalds"
+                            className={INPUT_CLASS}
+                          />
+                        </div>
+                        <div>
+                          <label className={LABEL_CLASS}>Side B Trait Key</label>
+                          <input
+                            type="text"
+                            value={sideBTrait}
+                            onChange={(e) => setSideBTrait(e.target.value)}
+                            placeholder="e.g. kfc"
+                            className={INPUT_CLASS}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </section>
+              )}
+
               {/* 3. Publishing Controls + Submit */}
               <section className="p-5 sm:p-6 rounded-2xl bg-surface border border-line flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                 <div className="flex items-start gap-3">
@@ -812,6 +991,51 @@ export default function CreateContestPage() {
                     </div>
                   </div>
 
+                  {/* Swiss Tournament Toggle (Groups of 4) */}
+                  <div className="rounded-xl bg-bg border border-line p-4 space-y-3">
+                    <label className="flex items-start justify-between gap-3 cursor-pointer">
+                      <div>
+                        <span className="block text-sm font-semibold text-ink">
+                          Swiss System Pairing (Groups of 4)
+                        </span>
+                        <span className="block text-xs text-muted mt-0.5 leading-relaxed">
+                          Multi-round format where entrants earn 3 / 2 / 1 / 0 points per 4-card
+                          group and face equal-score peers with minimal rematches.
+                        </span>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={swissEnabled}
+                        onChange={(e) => {
+                          const enabled = e.target.checked;
+                          setSwissEnabled(enabled);
+                          if (enabled) setGroupSize(4);
+                        }}
+                        className="mt-1 h-5 w-5 shrink-0 accent-[#c9a87c] rounded cursor-pointer"
+                      />
+                    </label>
+
+                    {swissEnabled && (
+                      <div className="pt-2 border-t border-line">
+                        <label htmlFor="t-swiss-rounds" className={LABEL_CLASS}>
+                          Swiss Rounds Before Playoffs
+                        </label>
+                        <select
+                          id="t-swiss-rounds"
+                          value={swissRoundsTotal}
+                          onChange={(e) => setSwissRoundsTotal(Number(e.target.value))}
+                          className={INPUT_CLASS}
+                        >
+                          {[3, 4, 5, 6].map((r) => (
+                            <option key={r} value={r}>
+                              {r} Rounds (Groups of 4)
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                  </div>
+
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <label htmlFor="t-group" className={LABEL_CLASS}>
@@ -822,9 +1046,10 @@ export default function CreateContestPage() {
                         type="number"
                         min={2}
                         max={16}
-                        value={groupSize}
+                        disabled={swissEnabled}
+                        value={swissEnabled ? 4 : groupSize}
                         onChange={(e) => setGroupSize(Number(e.target.value))}
-                        className={INPUT_CLASS}
+                        className={`${INPUT_CLASS} disabled:opacity-60`}
                       />
                     </div>
 

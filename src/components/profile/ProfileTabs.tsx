@@ -4,12 +4,12 @@ import React from 'react';
 import Link from 'next/link';
 import { FileText, Vote, Bookmark, ArrowRight } from 'lucide-react';
 import { LazyImage } from '@/components/common/LazyImage';
+import { PrivacyDemographicsPanel } from './PrivacyDemographicsPanel';
 
 export interface ApplicationItem {
   id: string;
   contestId: string;
   contestTitle: string;
-  votesCount?: number;
   rankText?: string;
   status: 'voting' | 'completed' | 'approved' | 'pending' | 'rejected' | string;
   photoUrl?: string | null;
@@ -20,7 +20,6 @@ export interface VoteItem {
   id: string;
   contestId: string;
   contestTitle: string;
-  trustWeight?: number;
   dateText: string;
   photoUrl?: string | null;
 }
@@ -35,12 +34,15 @@ export interface SubscriptionItem {
   photoUrl?: string | null;
 }
 
+export type ProfileTabKey = 'applications' | 'votes' | 'subscriptions' | 'privacy';
+
 export interface ProfileTabsProps {
-  activeTab: 'applications' | 'votes' | 'subscriptions';
-  onTabChange: (tab: 'applications' | 'votes' | 'subscriptions') => void;
+  activeTab: ProfileTabKey;
+  onTabChange: (tab: ProfileTabKey) => void;
   applications: ApplicationItem[];
   votes: VoteItem[];
   subscriptions: SubscriptionItem[];
+  userId?: string;
 }
 
 export function ProfileTabs({
@@ -49,6 +51,7 @@ export function ProfileTabs({
   applications,
   votes,
   subscriptions,
+  userId,
 }: ProfileTabsProps) {
   const renderStatusLabel = (status: string) => {
     switch (status.toLowerCase()) {
@@ -89,14 +92,17 @@ export function ProfileTabs({
 
   return (
     <div className="w-full flex flex-col">
-      {/* Tabs Navigation Bar */}
-      <div className="flex border-b border-line mb-4" role="tablist">
+      {/* Tabs Navigation Bar — horizontally scrollable on narrow phones */}
+      <div
+        className="flex border-b border-line mb-4 overflow-x-auto no-scrollbar"
+        role="tablist"
+      >
         <button
           type="button"
           role="tab"
           aria-selected={activeTab === 'applications'}
           onClick={() => onTabChange('applications')}
-          className={`flex-1 lg:flex-none lg:px-6 text-center py-3 font-semibold text-sm sm:text-base transition-colors border-b-2 cursor-pointer whitespace-nowrap ${
+          className={`shrink-0 px-3.5 sm:px-5 lg:px-6 text-center py-3 font-semibold text-sm sm:text-[15px] transition-colors border-b-2 cursor-pointer whitespace-nowrap ${
             activeTab === 'applications'
               ? 'border-accent text-ink'
               : 'border-transparent text-muted hover:text-ink'
@@ -110,7 +116,7 @@ export function ProfileTabs({
           role="tab"
           aria-selected={activeTab === 'votes'}
           onClick={() => onTabChange('votes')}
-          className={`flex-1 lg:flex-none lg:px-6 text-center py-3 font-semibold text-sm sm:text-base transition-colors border-b-2 cursor-pointer whitespace-nowrap ${
+          className={`shrink-0 px-3.5 sm:px-5 lg:px-6 text-center py-3 font-semibold text-sm sm:text-[15px] transition-colors border-b-2 cursor-pointer whitespace-nowrap ${
             activeTab === 'votes'
               ? 'border-accent text-ink'
               : 'border-transparent text-muted hover:text-ink'
@@ -124,7 +130,7 @@ export function ProfileTabs({
           role="tab"
           aria-selected={activeTab === 'subscriptions'}
           onClick={() => onTabChange('subscriptions')}
-          className={`flex-1 lg:flex-none lg:px-6 text-center py-3 font-semibold text-sm sm:text-base transition-colors border-b-2 cursor-pointer whitespace-nowrap ${
+          className={`shrink-0 px-3.5 sm:px-5 lg:px-6 text-center py-3 font-semibold text-sm sm:text-[15px] transition-colors border-b-2 cursor-pointer whitespace-nowrap ${
             activeTab === 'subscriptions'
               ? 'border-accent text-ink'
               : 'border-transparent text-muted hover:text-ink'
@@ -132,9 +138,23 @@ export function ProfileTabs({
         >
           Saved ({subscriptions.length})
         </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'privacy'}
+          onClick={() => onTabChange('privacy')}
+          className={`shrink-0 px-3.5 sm:px-5 lg:px-6 text-center py-3 font-semibold text-sm sm:text-[15px] transition-colors border-b-2 cursor-pointer whitespace-nowrap ${
+            activeTab === 'privacy'
+              ? 'border-accent text-ink'
+              : 'border-transparent text-muted hover:text-ink'
+          }`}
+        >
+          Privacy &amp; Data
+        </button>
       </div>
 
-      {/* Tab Panels — 1 col on mobile, 2 cols on md+/desktop */}
+      {/* Tab Panels */}
       <div>
         {activeTab === 'applications' &&
           (applications.length === 0 ? (
@@ -175,13 +195,9 @@ export function ProfileTabs({
                     <h2 className="text-sm sm:text-[15px] font-bold text-ink font-display truncate leading-snug">
                       {item.contestTitle}
                     </h2>
-                    <p className="text-xs text-muted truncate mt-0.5 tabular-nums">
-                      {item.votesCount !== undefined
-                        ? `${item.votesCount.toLocaleString('en-US')} votes`
-                        : ''}
-                      {item.votesCount !== undefined && item.rankText ? ' · ' : ''}
-                      {item.rankText || ''}
-                    </p>
+                    {item.rankText && (
+                      <p className="text-xs text-muted truncate mt-0.5">{item.rankText}</p>
+                    )}
                   </div>
 
                   {renderStatusLabel(item.status)}
@@ -197,7 +213,7 @@ export function ProfileTabs({
                 <Vote size={20} />
               </div>
               <p className="text-sm text-muted">
-                No votes cast yet. Vote in battles to build your Trust Index.
+                No votes cast yet. Vote in battles to strengthen your Trust Tier.
               </p>
               <Link
                 href="/?tab=battles"
@@ -229,10 +245,7 @@ export function ProfileTabs({
                     <h2 className="text-sm sm:text-[15px] font-bold text-ink font-display truncate leading-snug">
                       {vote.contestTitle}
                     </h2>
-                    <p className="text-xs text-muted truncate mt-0.5 tabular-nums">
-                      {vote.dateText}
-                      {vote.trustWeight ? ` · Weight ×${vote.trustWeight}` : ''}
-                    </p>
+                    <p className="text-xs text-muted truncate mt-0.5">{vote.dateText}</p>
                   </div>
 
                   <span className="shrink-0 text-xs font-semibold text-accent whitespace-nowrap">
@@ -249,9 +262,7 @@ export function ProfileTabs({
               <div className="w-12 h-12 rounded-full bg-surface-2 border border-line flex items-center justify-center mx-auto text-muted">
                 <Bookmark size={20} />
               </div>
-              <p className="text-sm text-muted">
-                No saved battles or contests yet.
-              </p>
+              <p className="text-sm text-muted">No saved battles or contests yet.</p>
               <Link
                 href="/"
                 className="inline-flex items-center gap-1.5 text-xs font-semibold text-accent hover:text-accent-soft transition-colors"
@@ -282,9 +293,7 @@ export function ProfileTabs({
                     <h2 className="text-sm sm:text-[15px] font-bold text-ink font-display truncate leading-snug">
                       {sub.contestTitle}
                     </h2>
-                    <p className="text-xs text-muted truncate mt-0.5">
-                      {sub.metaText}
-                    </p>
+                    <p className="text-xs text-muted truncate mt-0.5">{sub.metaText}</p>
                   </div>
 
                   {renderStatusLabel(sub.statusText)}
@@ -292,6 +301,10 @@ export function ProfileTabs({
               ))}
             </div>
           ))}
+
+        {activeTab === 'privacy' && userId && (
+          <PrivacyDemographicsPanel userId={userId} />
+        )}
       </div>
     </div>
   );

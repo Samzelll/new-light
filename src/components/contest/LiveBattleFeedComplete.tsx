@@ -558,7 +558,7 @@ function BattleSlide({
 
         {/* Contest Title Link (Bottom-Right Corner) */}
         <Link
-          href={`/contest/${targetContestId}`}
+          href={`/contest/${targetContestId}?from=battles`}
           className="stage-contest-link group max-w-[88vw] md:max-w-[380px] justify-self-end"
           title="Open duel details & rules"
         >

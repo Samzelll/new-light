@@ -1,4 +1,4 @@
-import { Home, Search, PlusCircle, Shield, User } from 'lucide-react';
+import { Home, PlusCircle, Shield, User } from 'lucide-react';
 
 export type NavItem = {
   label: string;
@@ -11,11 +11,6 @@ export const navItems: NavItem[] = [
     label: 'Home',
     href: '/',
     icon: Home,
-  },
-  {
-    label: 'Search',
-    href: '/search',
-    icon: Search,
   },
   {
     label: 'Create',

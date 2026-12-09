@@ -3,15 +3,17 @@ import { useReducer, useEffect, useRef, useCallback, useMemo } from 'react';
 import { getProfile, type Profile } from '@/perf/netProfile';
 import { schedulePhoto, CANCELLED } from '@/perf/imageScheduler';
 import { reportBatchReveal } from '@/perf/metrics';
+import { isImageWarmed, markImageWarmed } from '@/hooks/useCohesiveImageGroup';
 import type { PinItem, PinStatus, RevealReason, BatchInfo } from '../model/types';
 
-export const PHOTO_TIMEOUT_MS = 15000;
+export const PHOTO_TIMEOUT_MS = 12000;
 export const DEFAULT_BATCH_SIZE = 10;
 
+// Tighter, crisp synchronized reveal windows so batches appear together without stalling
 export const GATE_DEADLINES: Record<Profile, { soft: number; hard: number }> = {
-  high: { soft: 1800, hard: 5000 },
-  mid: { soft: 2500, hard: 7000 },
-  low: { soft: 3500, hard: 9000 },
+  high: { soft: 1200, hard: 2400 },
+  mid: { soft: 1600, hard: 3400 },
+  low: { soft: 2200, hard: 4800 },
 };
 
 interface GateState {
@@ -23,34 +25,55 @@ interface GateState {
 }
 
 type GateAction =
-  | { type: 'INIT_BATCH'; batchIndex: number; pinIds: string[]; startTime: number }
+  | { type: 'SYNC_BATCH'; batchIndex: number; pinIds: string[]; preReadyIds: string[]; startTime: number }
   | { type: 'SET_PIN_STATUS'; pinId: string; status: PinStatus; isStraggler?: boolean }
   | { type: 'REVEAL_BATCH'; batchIndex: number; readyPinIds: string[]; reason: RevealReason; ms: number }
   | { type: 'RECORD_RETRY'; pinId: string };
 
 function gateReducer(state: GateState, action: GateAction): GateState {
   switch (action.type) {
-    case 'INIT_BATCH': {
-      const { batchIndex, pinIds, startTime } = action;
-      if (state.batches[batchIndex]) return state;
+    case 'SYNC_BATCH': {
+      const { batchIndex, pinIds, preReadyIds, startTime } = action;
+      const existing = state.batches[batchIndex];
+      const existingSame =
+        existing &&
+        existing.pinIds.length === pinIds.length &&
+        existing.pinIds.every((id, i) => id === pinIds[i]);
+      if (existingSame) return state;
 
       const nextStatus = { ...state.pinStatus };
+      const nextRevealed = new Set(state.revealedPins);
+      const preReadySet = new Set(preReadyIds);
+
       for (const id of pinIds) {
-        if (!nextStatus[id]) {
+        if (preReadySet.has(id)) {
+          nextStatus[id] = 'ready';
+        } else if (!nextStatus[id]) {
           nextStatus[id] = 'pending';
+        }
+      }
+
+      const allAlreadyReady =
+        pinIds.length > 0 && pinIds.every((id) => nextStatus[id] === 'ready');
+
+      if (allAlreadyReady) {
+        for (const id of pinIds) {
+          nextRevealed.add(id);
         }
       }
 
       return {
         ...state,
         pinStatus: nextStatus,
+        revealedPins: nextRevealed,
         batches: {
           ...state.batches,
           [batchIndex]: {
             batchIndex,
             pinIds,
             startTime,
-            revealed: false,
+            revealed: allAlreadyReady,
+            reason: allAlreadyReady ? 'all' : undefined,
           },
         },
       };
@@ -58,7 +81,9 @@ function gateReducer(state: GateState, action: GateAction): GateState {
 
     case 'SET_PIN_STATUS': {
       const { pinId, status, isStraggler } = action;
-      if (state.pinStatus[pinId] === status) return state;
+      if (state.pinStatus[pinId] === status && (!isStraggler || state.revealedPins.has(pinId))) {
+        return state;
+      }
 
       const nextStatus = { ...state.pinStatus, [pinId]: status };
       const nextRevealed = new Set(state.revealedPins);
@@ -141,7 +166,7 @@ export function useBatchGate(pins: PinItem[], options: UseBatchGateOptions = {})
     return map;
   }, [pins]);
 
-  // Group pins into batches
+  // Group pins into cohesive batches
   const batchList = useMemo(() => {
     const list: PinItem[][] = [];
     for (let i = 0; i < pins.length; i += batchSize) {
@@ -150,74 +175,78 @@ export function useBatchGate(pins: PinItem[], options: UseBatchGateOptions = {})
     return list;
   }, [pins, batchSize]);
 
-  // Track timers per batch
   const timersRef = useRef<Map<number, NodeJS.Timeout[]>>(new Map());
+  const inFlightPinsRef = useRef<Set<string>>(new Set());
 
-  // Function to initiate photo load for a pin
-  const loadPinPhoto = useCallback(
-    (pin: PinItem, priority: 1 | 2 = 2) => {
-      const pinId = pin.id;
-      if (!pin.photo) {
-        dispatch({ type: 'SET_PIN_STATUS', pinId, status: 'ready' });
-        return;
+  const loadPinPhoto = useCallback((pin: PinItem, priority: 1 | 2 = 2) => {
+    const pinId = pin.id;
+    if (!pin.photo || isImageWarmed(pin.photo)) {
+      if (pin.photo) markImageWarmed(pin.photo);
+      const isStraggler = Object.values(stateRef.current.batches).some(
+        (b) => b.pinIds.includes(pinId) && b.revealed
+      );
+      dispatch({ type: 'SET_PIN_STATUS', pinId, status: 'ready', isStraggler });
+      return;
+    }
+
+    if (inFlightPinsRef.current.has(pinId)) return;
+    inFlightPinsRef.current.add(pinId);
+
+    let timeoutId: NodeJS.Timeout | null = null;
+    let settled = false;
+
+    timeoutId = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        inFlightPinsRef.current.delete(pinId);
+        dispatch({ type: 'SET_PIN_STATUS', pinId, status: 'failed' });
       }
+    }, PHOTO_TIMEOUT_MS);
 
-      let timeoutId: NodeJS.Timeout | null = null;
-      let settled = false;
-
-      // 15 second safety timeout
-      timeoutId = setTimeout(() => {
+    schedulePhoto(pin.photo, { priority, scope: 'pins' })
+      .then(() => {
         if (!settled) {
           settled = true;
-          dispatch({ type: 'SET_PIN_STATUS', pinId, status: 'failed' });
+          inFlightPinsRef.current.delete(pinId);
+          if (timeoutId) clearTimeout(timeoutId);
+          markImageWarmed(pin.photo);
+
+          const currentBatches = stateRef.current.batches;
+          let isStraggler = false;
+          for (const b of Object.values(currentBatches)) {
+            if (b.pinIds.includes(pinId) && b.revealed) {
+              isStraggler = true;
+              break;
+            }
+          }
+
+          dispatch({ type: 'SET_PIN_STATUS', pinId, status: 'ready', isStraggler });
         }
-      }, PHOTO_TIMEOUT_MS);
+      })
+      .catch((err: Error) => {
+        if (!settled && err.message !== CANCELLED) {
+          settled = true;
+          inFlightPinsRef.current.delete(pinId);
+          if (timeoutId) clearTimeout(timeoutId);
+          dispatch({ type: 'SET_PIN_STATUS', pinId, status: 'failed' });
 
-      schedulePhoto(pin.photo, { priority, scope: 'pins' })
-        .then(() => {
-          if (!settled) {
-            settled = true;
-            if (timeoutId) clearTimeout(timeoutId);
-
-            // Determine if the batch was already revealed (making this a straggler)
-            const currentBatches = stateRef.current.batches;
-            let isStraggler = false;
-            for (const b of Object.values(currentBatches)) {
-              if (b.pinIds.includes(pinId) && b.revealed) {
-                isStraggler = true;
-                break;
-              }
-            }
-
-            dispatch({ type: 'SET_PIN_STATUS', pinId, status: 'ready', isStraggler });
+          const count = stateRef.current.retryCounts[pinId] || 0;
+          if (count < 2) {
+            const delay = count === 0 ? 1500 : 4000;
+            setTimeout(() => {
+              dispatch({ type: 'RECORD_RETRY', pinId });
+              loadPinPhoto(pin, 2);
+            }, delay);
           }
-        })
-        .catch((err: Error) => {
-          if (!settled && err.message !== CANCELLED) {
-            settled = true;
-            if (timeoutId) clearTimeout(timeoutId);
-            dispatch({ type: 'SET_PIN_STATUS', pinId, status: 'failed' });
+        }
+      });
+  }, []);
 
-            // Quiet auto-retry twice (at 1.5s and 4.0s)
-            const count = stateRef.current.retryCounts[pinId] || 0;
-            if (count < 2) {
-              const delay = count === 0 ? 1500 : 4000;
-              setTimeout(() => {
-                dispatch({ type: 'RECORD_RETRY', pinId });
-                loadPinPhoto(pin, 2);
-              }, delay);
-            }
-          }
-        });
-    },
-    []
-  );
-
-  // Manual retry trigger (e.g. from PinCard "Tap to retry")
   const retry = useCallback(
     (pinId: string) => {
       const pin = pinMap.get(pinId);
       if (!pin) return;
+      inFlightPinsRef.current.delete(pinId);
       dispatch({ type: 'RECORD_RETRY', pinId });
       dispatch({ type: 'SET_PIN_STATUS', pinId, status: 'pending' });
       loadPinPhoto(pin, 1);
@@ -225,57 +254,54 @@ export function useBatchGate(pins: PinItem[], options: UseBatchGateOptions = {})
     [pinMap, loadPinPhoto]
   );
 
-  // Synchronized reveal trigger
-  const triggerReveal = useCallback(
-    (batchIndex: number, reason: RevealReason) => {
-      const batch = stateRef.current.batches[batchIndex];
-      if (!batch || batch.revealed) return;
+  const triggerReveal = useCallback((batchIndex: number, reason: RevealReason) => {
+    const batch = stateRef.current.batches[batchIndex];
+    if (!batch || batch.revealed) return;
 
-      const duration = performance.now() - batch.startTime;
-      const readyPinIds: string[] = [];
-      let readyCount = 0;
-      let failedCount = 0;
+    const duration = performance.now() - batch.startTime;
+    const readyPinIds: string[] = [];
+    let readyCount = 0;
+    let failedCount = 0;
 
-      for (const id of batch.pinIds) {
-        const s = stateRef.current.pinStatus[id];
-        if (s === 'ready') {
-          readyPinIds.push(id);
-          readyCount++;
-        } else if (s === 'failed') {
-          failedCount++;
-        }
+    for (const id of batch.pinIds) {
+      const s = stateRef.current.pinStatus[id];
+      if (s === 'ready') {
+        readyPinIds.push(id);
+        readyCount++;
+      } else if (s === 'failed') {
+        failedCount++;
+      } else if (reason === 'hard') {
+        // On hard deadline, reveal remaining pending pins too so nothing stays permanently hidden
+        readyPinIds.push(id);
       }
+    }
 
-      // Flip all revealed pins in a SINGLE reducer dispatch inside requestAnimationFrame
-      requestAnimationFrame(() => {
-        dispatch({
-          type: 'REVEAL_BATCH',
-          batchIndex,
-          readyPinIds,
-          reason,
-          ms: duration,
-        });
-
-        reportBatchReveal({
-          ms: Math.round(duration),
-          pins: batch.pinIds.length,
-          readyAtReveal: readyCount,
-          failed: failedCount,
-          reason,
-        });
+    requestAnimationFrame(() => {
+      dispatch({
+        type: 'REVEAL_BATCH',
+        batchIndex,
+        readyPinIds,
+        reason,
+        ms: duration,
       });
 
-      // Clear batch timers
-      const existingTimers = timersRef.current.get(batchIndex);
-      if (existingTimers) {
-        existingTimers.forEach(clearTimeout);
-        timersRef.current.delete(batchIndex);
-      }
-    },
-    []
-  );
+      reportBatchReveal({
+        ms: Math.round(duration),
+        pins: batch.pinIds.length,
+        readyAtReveal: readyCount,
+        failed: failedCount,
+        reason,
+      });
+    });
 
-  // Initialize and monitor batches
+    const existingTimers = timersRef.current.get(batchIndex);
+    if (existingTimers) {
+      existingTimers.forEach(clearTimeout);
+      timersRef.current.delete(batchIndex);
+    }
+  }, []);
+
+  // Initialize and re-sync batches whenever pins change (including filter/sort updates)
   useEffect(() => {
     const profile = getProfile();
     const deadlines = GATE_DEADLINES[profile];
@@ -283,42 +309,62 @@ export function useBatchGate(pins: PinItem[], options: UseBatchGateOptions = {})
     batchList.forEach((batchPins, batchIndex) => {
       const pinIds = batchPins.map((p) => p.id);
       const existing = stateRef.current.batches[batchIndex];
+      const existingSame =
+        existing &&
+        existing.pinIds.length === pinIds.length &&
+        existing.pinIds.every((id, i) => id === pinIds[i]);
 
-      if (!existing) {
+      if (!existingSame) {
+        const preReadyIds = batchPins
+          .filter((p) => !p.photo || isImageWarmed(p.photo) || stateRef.current.pinStatus[p.id] === 'ready')
+          .map((p) => p.id);
+
         const startTime = performance.now();
-        dispatch({ type: 'INIT_BATCH', batchIndex, pinIds, startTime });
+        dispatch({ type: 'SYNC_BATCH', batchIndex, pinIds, preReadyIds, startTime });
 
-        // Request photos in parallel (priority 1 for initial batches near top, otherwise 2)
-        const priority: 1 | 2 = batchIndex === 0 ? 1 : 2;
-        batchPins.forEach((pin) => loadPinPhoto(pin, priority));
+        // Clear any stale timers for this batch slot
+        const oldTimers = timersRef.current.get(batchIndex);
+        if (oldTimers) {
+          oldTimers.forEach(clearTimeout);
+          timersRef.current.delete(batchIndex);
+        }
 
-        // Setup Soft and Hard timers
-        const softTimer = setTimeout(() => {
-          const currentBatch = stateRef.current.batches[batchIndex];
-          if (currentBatch && !currentBatch.revealed) {
-            const readyCount = currentBatch.pinIds.filter(
-              (id) => stateRef.current.pinStatus[id] === 'ready'
-            ).length;
-            const threshold = Math.ceil(0.6 * currentBatch.pinIds.length);
-            if (readyCount >= threshold) {
-              triggerReveal(batchIndex, 'soft');
+        const allPreReady = pinIds.length > 0 && preReadyIds.length === pinIds.length;
+        if (!allPreReady) {
+          const priority: 1 | 2 = batchIndex === 0 ? 1 : 2;
+          batchPins.forEach((pin) => {
+            if (!preReadyIds.includes(pin.id)) {
+              loadPinPhoto(pin, priority);
             }
-          }
-        }, deadlines.soft);
+          });
 
-        const hardTimer = setTimeout(() => {
-          const currentBatch = stateRef.current.batches[batchIndex];
-          if (currentBatch && !currentBatch.revealed) {
-            triggerReveal(batchIndex, 'hard');
-          }
-        }, deadlines.hard);
+          const softTimer = setTimeout(() => {
+            const currentBatch = stateRef.current.batches[batchIndex];
+            if (currentBatch && !currentBatch.revealed) {
+              const readyCount = currentBatch.pinIds.filter(
+                (id) => stateRef.current.pinStatus[id] === 'ready'
+              ).length;
+              const threshold = Math.ceil(0.75 * currentBatch.pinIds.length);
+              if (readyCount >= threshold) {
+                triggerReveal(batchIndex, 'soft');
+              }
+            }
+          }, deadlines.soft);
 
-        timersRef.current.set(batchIndex, [softTimer, hardTimer]);
+          const hardTimer = setTimeout(() => {
+            const currentBatch = stateRef.current.batches[batchIndex];
+            if (currentBatch && !currentBatch.revealed) {
+              triggerReveal(batchIndex, 'hard');
+            }
+          }, deadlines.hard);
+
+          timersRef.current.set(batchIndex, [softTimer, hardTimer]);
+        }
       }
     });
   }, [batchList, loadPinPhoto, triggerReveal]);
 
-  // Check Rule A (ALL pins settled) on state changes
+  // Rule A: All pins in a batch settled -> reveal batch simultaneously
   useEffect(() => {
     Object.values(state.batches).forEach((batch) => {
       if (!batch.revealed) {
@@ -334,7 +380,6 @@ export function useBatchGate(pins: PinItem[], options: UseBatchGateOptions = {})
     });
   }, [state.pinStatus, state.batches, triggerReveal]);
 
-  // Clean up timers on unmount
   useEffect(() => {
     const timerMap = timersRef.current;
     return () => {
@@ -343,10 +388,18 @@ export function useBatchGate(pins: PinItem[], options: UseBatchGateOptions = {})
     };
   }, []);
 
-  // Determine if there is currently a batch pending
   const isBatchLoading = useMemo(() => {
-    return Object.values(state.batches).some((b) => !b.revealed);
-  }, [state.batches]);
+    return batchList.some((_, idx) => {
+      const b = state.batches[idx];
+      return !b || !b.revealed;
+    });
+  }, [batchList, state.batches]);
+
+  const isInitialBatchPending = useMemo(() => {
+    if (pins.length === 0) return false;
+    const firstBatch = state.batches[0];
+    return !firstBatch || !firstBatch.revealed;
+  }, [pins.length, state.batches]);
 
   return {
     pinStatus: state.pinStatus,
@@ -354,6 +407,7 @@ export function useBatchGate(pins: PinItem[], options: UseBatchGateOptions = {})
     stragglerPins: state.stragglerPins,
     batches: state.batches,
     isBatchLoading,
+    isInitialBatchPending,
     retry,
   };
 }

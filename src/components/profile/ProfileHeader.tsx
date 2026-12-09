@@ -3,37 +3,61 @@
 import React from 'react';
 import Link from 'next/link';
 import { ChevronLeft, Pencil, User } from 'lucide-react';
-import { isAdmin, canModerateContests } from '@/constants/permissions';
+import {
+  getRoleDisplayLabel,
+  SUBSCRIPTION_META,
+  type SubscriptionTier,
+} from '@/constants/permissions';
 import { LazyImage } from '@/components/common/LazyImage';
 
 export interface ProfileHeaderProps {
   displayName: string;
   username: string;
   role?: string;
+  subscriptionTier?: SubscriptionTier;
   avatarUrl?: string | null;
   bio?: string;
   trustScore: number;
+  trustLevel?: 'new' | 'regular' | 'trusted' | 'senior';
   onEditClick: () => void;
   onBackClick?: () => void;
   backHref?: string;
   hideTopBar?: boolean;
 }
 
+function resolveTrustSummary(
+  score: number,
+  level?: 'new' | 'regular' | 'trusted' | 'senior'
+): { label: string; percent: number } {
+  if (level === 'senior' || score >= 15 && score <= 20 || score >= 900) {
+    return { label: 'Senior', percent: 100 };
+  }
+  if (level === 'trusted' || (score >= 8 && score < 15) || (score >= 600 && score < 900)) {
+    return { label: 'Trusted', percent: 74 };
+  }
+  if (level === 'regular' || (score >= 3 && score < 8) || (score >= 200 && score < 600)) {
+    return { label: 'Regular', percent: 42 };
+  }
+  return { label: 'New', percent: 14 };
+}
+
 export function ProfileHeader({
   displayName,
   username,
   role,
+  subscriptionTier = 'free',
   avatarUrl,
   bio,
   trustScore,
+  trustLevel,
   onEditClick,
   onBackClick,
   backHref = '/',
   hideTopBar = false,
 }: ProfileHeaderProps) {
-  const showAdminRole =
-    role && (isAdmin(role) || canModerateContests(role) || role === 'admin' || role === 'developer');
-  const trustPercent = Math.min(100, Math.max(0, (trustScore / 1000) * 100));
+  const showRole = Boolean(role && role !== 'user');
+  const showSubscription = subscriptionTier && subscriptionTier !== 'free';
+  const trustSummary = resolveTrustSummary(trustScore, trustLevel);
 
   return (
     <div className="w-full flex flex-col">
@@ -85,13 +109,21 @@ export function ProfileHeader({
           {displayName}
         </h1>
 
-        <div className="flex items-center justify-center gap-1.5 mt-1 text-sm">
+        <div className="flex flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 mt-1 text-sm">
           <span className="font-medium text-muted">@{username || 'user'}</span>
-          {showAdminRole && (
+          {showRole && (
             <>
               <span className="text-faint">·</span>
-              <span className="text-accent-soft font-semibold capitalize">
-                {role === 'developer' ? 'Admin' : role}
+              <span className="text-accent-soft font-semibold">
+                {getRoleDisplayLabel(role)}
+              </span>
+            </>
+          )}
+          {showSubscription && (
+            <>
+              <span className="text-faint">·</span>
+              <span className="text-ink font-semibold">
+                {SUBSCRIPTION_META[subscriptionTier].label}
               </span>
             </>
           )}
@@ -103,7 +135,7 @@ export function ProfileHeader({
           </p>
         ) : null}
 
-        {/* Trust bar */}
+        {/* Trust Tier bar (no raw numeric score leaked) */}
         <div className="w-full flex items-center justify-between mt-4 px-1">
           <span className="text-xs font-semibold uppercase tracking-wider text-muted shrink-0">
             Trust
@@ -111,18 +143,18 @@ export function ProfileHeader({
           <div
             className="flex-1 h-1.5 bg-surface-2 rounded-full overflow-hidden mx-3"
             role="progressbar"
-            aria-valuenow={trustScore}
+            aria-valuenow={trustSummary.percent}
             aria-valuemin={0}
-            aria-valuemax={1000}
-            aria-label="Trust Index"
+            aria-valuemax={100}
+            aria-label="Trust Tier Progress"
           >
             <div
               className="h-full bg-accent rounded-full transition-all duration-700"
-              style={{ width: `${trustPercent}%` }}
+              style={{ width: `${trustSummary.percent}%` }}
             />
           </div>
-          <span className="text-sm font-bold text-ink shrink-0 tabular-nums font-display">
-            {trustScore}
+          <span className="text-xs font-semibold text-accent-soft shrink-0">
+            {trustSummary.label}
           </span>
         </div>
       </div>

@@ -1,4 +1,5 @@
 import { ContestType, ContestStatus } from '@/constants/contestTypes';
+import type { SubscriptionTier, UserRole } from '@/constants/permissions';
 
 export type Visibility = 'public' | 'private';
 export type FeedListingStatus = 'none' | 'pending' | 'approved' | 'rejected';
@@ -70,7 +71,8 @@ export interface Profile {
   username?: string | null;
   display_name?: string | null;
   bio?: string | null;
-  role: 'user' | 'expert' | 'moderator' | 'admin' | 'developer' | 'creator';
+  role: UserRole;
+  subscription_tier?: SubscriptionTier;
   avatar_url?: string | null;
   show_participations?: boolean;
   created_at?: string;

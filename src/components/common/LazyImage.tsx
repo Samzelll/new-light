@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import Image from 'next/image';
 import { ImageOff, Camera } from 'lucide-react';
 import { resolveImageUrl, shouldBeUnoptimized } from '@/services/storageService';
+import { isImageWarmed, markImageWarmed } from '@/hooks/useCohesiveImageGroup';
 
 export interface LazyImageProps {
   src?: string | null;
@@ -15,6 +16,8 @@ export interface LazyImageProps {
   containerClassName?: string;
   /** Mark above-the-fold images as priority so they are eagerly fetched */
   priority?: boolean;
+  /** External synchronization gate so sibling photos fade in together */
+  revealReady?: boolean;
   unoptimized?: boolean;
   sizes?: string;
   quality?: number;
@@ -24,16 +27,11 @@ export interface LazyImageProps {
 }
 
 /**
- * LazyImage — production-grade image component.
+ * LazyImage — cohesive editorial image component.
  *
- * Features:
- * 1. Native IntersectionObserver: image only starts loading when it enters
- *    the viewport (true lazy-loading, not just the browser default).
- * 2. Smooth progressive reveal: shimmer → image cross-fade, no layout shift.
- * 3. Graceful error fallback placeholder if image fails to load.
- * 4. Next.js Image optimisation (WebP/AVIF, right-sized per device via `sizes`).
- * 5. `referrerPolicy="no-referrer"` for reliable CDN cross-origin loading.
- * 6. `priority` prop bypasses lazy loading for LCP images.
+ * - Respects optional `revealReady` group gate so sibling photos reveal together.
+ * - Eliminates flashing dual pulse/shimmer boxes in favor of a calm dark backdrop.
+ * - Immediately reveals already-cached/warmed images with zero flash.
  */
 export function LazyImage({
   src,
@@ -44,6 +42,7 @@ export function LazyImage({
   className = '',
   containerClassName = '',
   priority = false,
+  revealReady = true,
   unoptimized,
   sizes,
   quality = 82,
@@ -51,22 +50,24 @@ export function LazyImage({
   onClick,
   onLoad,
 }: LazyImageProps) {
-  const [isLoaded, setIsLoaded] = useState(false);
+  const resolvedSrc = src ? resolveImageUrl(src, 'submissions') : '';
+  const initiallyWarmed = isImageWarmed(resolvedSrc);
+
+  const [isLoaded, setIsLoaded] = useState(initiallyWarmed);
   const [hasError, setHasError] = useState(false);
-  // Start loading immediately for priority images; wait for viewport otherwise
-  const [shouldLoad, setShouldLoad] = useState(priority);
+  const [shouldLoad, setShouldLoad] = useState(priority || initiallyWarmed);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  // Reset state when src changes
   useEffect(() => {
-    setIsLoaded(false);
+    const warmed = isImageWarmed(resolvedSrc);
+    setIsLoaded(warmed);
     setHasError(false);
-    if (!priority) setShouldLoad(false);
-  }, [src, priority]);
+    setShouldLoad(priority || warmed);
+  }, [resolvedSrc, priority]);
 
-  // IntersectionObserver — trigger load when ~200px away from viewport
+  // IntersectionObserver — preload 280px before entering viewport
   useEffect(() => {
-    if (priority || shouldLoad) return; // already loading
+    if (priority || shouldLoad) return;
 
     const el = containerRef.current;
     if (!el) return;
@@ -78,7 +79,7 @@ export function LazyImage({
           observer.disconnect();
         }
       },
-      { rootMargin: '200px' } // pre-load 200px before entering viewport
+      { rootMargin: '280px' }
     );
 
     observer.observe(el);
@@ -86,33 +87,30 @@ export function LazyImage({
   }, [priority, shouldLoad]);
 
   const handleLoad = useCallback(() => {
+    markImageWarmed(resolvedSrc);
     setIsLoaded(true);
     onLoad?.();
-  }, [onLoad]);
+  }, [onLoad, resolvedSrc]);
 
   const handleError = useCallback(() => {
     setHasError(true);
     setIsLoaded(true);
   }, []);
 
-  // Safely resolve image URL from storage path or external URL
-  const resolvedSrc = src ? resolveImageUrl(src, 'submissions') : '';
   const hasValidSrc = Boolean(
     resolvedSrc &&
-    typeof resolvedSrc === 'string' &&
-    resolvedSrc.trim().length > 0 &&
-    (resolvedSrc.startsWith('http://') ||
-     resolvedSrc.startsWith('https://') ||
-     resolvedSrc.startsWith('data:') ||
-     resolvedSrc.startsWith('/'))
+      typeof resolvedSrc === 'string' &&
+      resolvedSrc.trim().length > 0 &&
+      (resolvedSrc.startsWith('http://') ||
+        resolvedSrc.startsWith('https://') ||
+        resolvedSrc.startsWith('data:') ||
+        resolvedSrc.startsWith('/'))
   );
 
-  // Determine container class
   const baseContainerStyle = fill
-    ? `relative w-full h-full overflow-hidden ${containerClassName}`
-    : `relative inline-block overflow-hidden ${containerClassName}`;
+    ? `relative w-full h-full overflow-hidden bg-surface ${containerClassName}`
+    : `relative inline-block overflow-hidden bg-surface ${containerClassName}`;
 
-  // ── Fallback: no src or load error ──────────────────────────────────
   if (!hasValidSrc || hasError) {
     return (
       <div
@@ -132,23 +130,14 @@ export function LazyImage({
     );
   }
 
-  // Compute a good default `sizes` value that avoids over-fetching.
-  // Consumers can always override by passing their own `sizes` prop.
   const defaultSizes = fill
     ? '(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw'
     : undefined;
 
+  const isVisible = isLoaded && revealReady;
+
   return (
     <div ref={containerRef} className={baseContainerStyle} onClick={onClick}>
-      {/* ── Progressive Shimmer Placeholder ── */}
-      {!isLoaded && (
-        <div className="absolute inset-0 z-0 bg-surface-2 overflow-hidden" aria-hidden>
-          <div className="w-full h-full bg-gradient-to-r from-surface-2 via-line to-surface-2 animate-pulse" />
-          <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/[0.04] to-transparent animate-shimmer bg-[length:200%_100%]" />
-        </div>
-      )}
-
-      {/* ── Next.js Image: only rendered once in viewport ── */}
       {shouldLoad && hasValidSrc && (
         <Image
           src={resolvedSrc}
@@ -164,8 +153,8 @@ export function LazyImage({
           referrerPolicy="no-referrer"
           onLoad={handleLoad}
           onError={handleError}
-          className={`${className} transition-opacity duration-500 ease-out ${
-            isLoaded ? 'opacity-100' : 'opacity-0'
+          className={`${className} transition-opacity duration-300 ease-out ${
+            isVisible ? 'opacity-100' : 'opacity-0'
           }`}
         />
       )}

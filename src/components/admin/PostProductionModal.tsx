@@ -40,6 +40,18 @@ import {
   addBattleParticipant,
   type Participant,
 } from '@/services/participantService';
+import {
+  getContestAnalyticsMeta,
+  logAdminAction,
+  saveContestAnalyticsMeta,
+} from '@/services/analyticsService';
+import {
+  ANALYTICS_DOMAIN_LABELS,
+  CONTEST_PURPOSE_LABELS,
+  type AnalyticsDomain,
+  type ContestPurpose,
+} from '@/types/analytics';
+import { auth } from '@/lib/firebase';
 
 export interface PostProductionModalProps {
   isOpen: boolean;
@@ -62,7 +74,7 @@ export function PostProductionModal({
   onSaved,
   showToast,
 }: PostProductionModalProps) {
-  const [activeTab, setActiveTab] = useState<'general' | 'lifecycle' | 'participants' | 'raw'>('general');
+  const [activeTab, setActiveTab] = useState<'general' | 'lifecycle' | 'participants' | 'analytics' | 'raw'>('general');
   const [saving, setSaving] = useState(false);
 
   // Form State
@@ -75,6 +87,17 @@ export function PostProductionModal({
   const [contestType, setContestType] = useState<string>('battle');
   const [status, setStatus] = useState<string>('active');
   const [visibility, setVisibility] = useState<'public' | 'private'>('public');
+
+  // Developer/Admin Analytics & Swiss Metadata
+  const [purpose, setPurpose] = useState<ContestPurpose>('community_battle');
+  const [analyticsEnabled, setAnalyticsEnabled] = useState(false);
+  const [analyticsDomain, setAnalyticsDomain] = useState<AnalyticsDomain>('food_beverage');
+  const [signalDimension, setSignalDimension] = useState('');
+  const [hiddenDevTagsInput, setHiddenDevTagsInput] = useState('');
+  const [sideATrait, setSideATrait] = useState('');
+  const [sideBTrait, setSideBTrait] = useState('');
+  const [swissEnabled, setSwissEnabled] = useState(false);
+  const [swissRoundsTotal, setSwissRoundsTotal] = useState(3);
 
   // Participants State
   const [participants, setParticipants] = useState<Participant[]>([]);
@@ -105,9 +128,21 @@ export function PostProductionModal({
       setContestType(contest.type || 'battle');
       setStatus(contest.status || 'active');
       setVisibility(contest.visibility || 'public');
+      setSwissEnabled(Boolean(contest.swiss_enabled));
+      setSwissRoundsTotal(contest.swiss_rounds_total || 3);
+
+      const meta = getContestAnalyticsMeta(contest.id, isSuperAdmin ? 'developer' : 'user');
+      setPurpose(meta?.purpose || 'community_battle');
+      setAnalyticsEnabled(Boolean(meta?.analytics_enabled));
+      setAnalyticsDomain(meta?.analytics_domain || 'food_beverage');
+      setSignalDimension(meta?.signal_dimension || '');
+      setHiddenDevTagsInput((meta?.hidden_dev_tags || []).join(', '));
+      setSideATrait(meta?.side_a_trait || '');
+      setSideBTrait(meta?.side_b_trait || '');
+
       loadParticipants(contest.id);
     }
-  }, [contest, categories]);
+  }, [contest, categories, isSuperAdmin]);
 
   const loadParticipants = async (contestId: string) => {
     setLoadingParticipants(true);
@@ -144,11 +179,69 @@ export function PostProductionModal({
       if (error) {
         showToast(error);
       } else {
+        logAdminAction({
+          actor_id: auth.currentUser?.uid || 'studio-admin',
+          actor_role: isSuperAdmin ? 'developer' : 'partner',
+          action: 'post_production_update_contest',
+          target_type: 'contest',
+          target_id: contest.id,
+          details: { title: updates.title, type: updates.type || contest.type },
+        });
         showToast('Contest updated successfully!');
         onSaved();
       }
     } catch (err: any) {
       showToast(err.message || 'Error saving contest');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // ── SAVE ANALYTICS & SWISS CLASSIFICATION (DEVELOPER / ADMIN) ──
+  const handleSaveAnalyticsAndSwiss = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isSuperAdmin) return;
+    setSaving(true);
+    try {
+      const parsedTags = hiddenDevTagsInput
+        .split(',')
+        .map((t) => t.trim().toLowerCase())
+        .filter(Boolean);
+
+      saveContestAnalyticsMeta(contest.id, {
+        purpose,
+        analytics_enabled: analyticsEnabled,
+        analytics_domain: analyticsEnabled ? analyticsDomain : null,
+        signal_dimension: analyticsEnabled ? signalDimension.trim() || null : null,
+        hidden_dev_tags: parsedTags,
+        side_a_trait: sideATrait.trim() || null,
+        side_b_trait: sideBTrait.trim() || null,
+      });
+
+      if (contest.type === 'standard') {
+        await updateContest(contest.id, {
+          swiss_enabled: swissEnabled,
+          swiss_rounds_total: swissRoundsTotal,
+        });
+      }
+
+      logAdminAction({
+        actor_id: auth.currentUser?.uid || 'studio-admin',
+        actor_role: 'developer',
+        action: 'update_analytics_and_swiss_meta',
+        target_type: 'analytics_meta',
+        target_id: contest.id,
+        details: {
+          purpose,
+          analyticsEnabled,
+          signalDimension: signalDimension.trim() || null,
+          hiddenTagsCount: parsedTags.length,
+          swissEnabled,
+        },
+      });
+
+      showToast('Analytics classification & Swiss settings saved.');
+      onSaved();
     } finally {
       setSaving(false);
     }
@@ -406,6 +499,19 @@ export function PostProductionModal({
             <Users size={14} />
             <span>Entries & Competitors ({participants.length})</span>
           </button>
+
+          {isSuperAdmin && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('analytics')}
+              className={`py-3 px-3 sm:px-4 text-xs font-bold uppercase tracking-wider border-b-2 transition-colors whitespace-nowrap flex items-center gap-1.5 ${
+                activeTab === 'analytics' ? 'border-accent text-white' : 'border-transparent text-neutral-400 hover:text-white'
+              }`}
+            >
+              <Sparkles size={14} />
+              <span>Analytics &amp; Swiss</span>
+            </button>
+          )}
 
           {isSuperAdmin && (
             <button
@@ -1000,7 +1106,171 @@ export function PostProductionModal({
           )}
 
           {/* ══════════════════════════════════════════════════════════════ */}
-          {/* TAB 4: DANGER & RAW INSPECTOR                                  */}
+          {/* TAB 4: DEVELOPER ANALYTICS & SWISS CLASSIFICATION              */}
+          {/* ══════════════════════════════════════════════════════════════ */}
+          {activeTab === 'analytics' && isSuperAdmin && (
+            <form onSubmit={handleSaveAnalyticsAndSwiss} className="space-y-4">
+              <div className="p-4 rounded-2xl bg-[#18181c] border border-neutral-800 space-y-4">
+                <div>
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-accent">
+                    Hidden Analytics &amp; Research Classification
+                  </h4>
+                  <p className="text-[11px] text-neutral-400 mt-1">
+                    Visible strictly to Developers &amp; Admins. Business Partners only see k-anonymous cohorts (k &ge; 10) without hidden dev tags.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label className="block text-xs font-bold text-neutral-300 mb-1.5">
+                      Purpose
+                    </label>
+                    <select
+                      value={purpose}
+                      onChange={(e) => setPurpose(e.target.value as ContestPurpose)}
+                      className="w-full bg-[#121215] border border-neutral-700/80 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-accent"
+                    >
+                      {Object.entries(CONTEST_PURPOSE_LABELS).map(([k, lbl]) => (
+                        <option key={k} value={k}>
+                          {lbl}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-neutral-300 mb-1.5">
+                      Analytics Domain
+                    </label>
+                    <select
+                      value={analyticsDomain}
+                      onChange={(e) => setAnalyticsDomain(e.target.value as AnalyticsDomain)}
+                      className="w-full bg-[#121215] border border-neutral-700/80 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-accent"
+                    >
+                      {Object.entries(ANALYTICS_DOMAIN_LABELS).map(([k, lbl]) => (
+                        <option key={k} value={k}>
+                          {lbl}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <label className="flex items-center gap-2.5 text-xs text-white font-semibold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={analyticsEnabled}
+                    onChange={(e) => setAnalyticsEnabled(e.target.checked)}
+                    className="h-4 w-4 accent-[#c9a87c] rounded"
+                  />
+                  <span>Record preference signals from consented voters</span>
+                </label>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label className="block text-xs font-bold text-neutral-300 mb-1.5">
+                      Signal Dimension
+                    </label>
+                    <input
+                      type="text"
+                      value={signalDimension}
+                      onChange={(e) => setSignalDimension(e.target.value)}
+                      placeholder="e.g. fast_food_brand"
+                      className="w-full bg-[#121215] border border-neutral-700/80 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-accent"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-neutral-300 mb-1.5">
+                      Hidden Dev Tags (comma-separated)
+                    </label>
+                    <input
+                      type="text"
+                      value={hiddenDevTagsInput}
+                      onChange={(e) => setHiddenDevTagsInput(e.target.value)}
+                      placeholder="qsr, brand_affinity_q4"
+                      className="w-full bg-[#121215] border border-neutral-700/80 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-accent"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label className="block text-xs font-bold text-neutral-300 mb-1.5">
+                      Side A Trait Key
+                    </label>
+                    <input
+                      type="text"
+                      value={sideATrait}
+                      onChange={(e) => setSideATrait(e.target.value)}
+                      placeholder="e.g. mcdonalds"
+                      className="w-full bg-[#121215] border border-neutral-700/80 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-accent"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-neutral-300 mb-1.5">
+                      Side B Trait Key
+                    </label>
+                    <input
+                      type="text"
+                      value={sideBTrait}
+                      onChange={(e) => setSideBTrait(e.target.value)}
+                      placeholder="e.g. kfc"
+                      className="w-full bg-[#121215] border border-neutral-700/80 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-accent"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {contest.type === 'standard' && (
+                <div className="p-4 rounded-2xl bg-[#18181c] border border-neutral-800 space-y-3">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-accent">
+                    Swiss System (Groups of 4)
+                  </h4>
+                  <label className="flex items-center gap-2.5 text-xs text-white font-semibold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={swissEnabled}
+                      onChange={(e) => setSwissEnabled(e.target.checked)}
+                      className="h-4 w-4 accent-[#c9a87c] rounded"
+                    />
+                    <span>Enable Swiss multi-round pairing for this contest</span>
+                  </label>
+                  {swissEnabled && (
+                    <div>
+                      <label className="block text-xs font-bold text-neutral-300 mb-1.5">
+                        Total Swiss Rounds
+                      </label>
+                      <select
+                        value={swissRoundsTotal}
+                        onChange={(e) => setSwissRoundsTotal(Number(e.target.value))}
+                        className="w-full sm:w-56 bg-[#121215] border border-neutral-700/80 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-accent"
+                      >
+                        {[3, 4, 5, 6].map((r) => (
+                          <option key={r} value={r}>
+                            {r} Rounds
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="px-6 py-2.5 rounded-xl bg-accent-solid hover:bg-accent-hover text-white font-bold text-sm flex items-center gap-2"
+                >
+                  <Save size={16} />
+                  <span>{saving ? 'Saving...' : 'Save Analytics & Swiss'}</span>
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* ══════════════════════════════════════════════════════════════ */}
+          {/* TAB 5: DANGER & RAW INSPECTOR                                  */}
           {/* ══════════════════════════════════════════════════════════════ */}
           {activeTab === 'raw' && isSuperAdmin && (
             <div className="space-y-6">

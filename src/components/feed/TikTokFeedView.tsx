@@ -508,7 +508,7 @@ export function TikTokFeedView({
 
                 {/* Contest Title Link (Bottom-Right Corner) */}
                 <Link
-                  href={`/contest/${group.contestId}`}
+                  href={`/contest/${group.contestId}?from=feed`}
                   className="stage-contest-link group max-w-[88vw] md:max-w-[420px]"
                   title="Open contest details & rules"
                 >

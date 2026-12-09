@@ -5,6 +5,7 @@ import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import { Share2, Bookmark, Clock, ChevronRight } from 'lucide-react';
 import { PageHeader } from '@/components/layout/PageHeader';
+import type { MainTab } from '@/components/layout/AppHeader';
 import {
   BattleParticipantModal,
   BattleParticipantModalProps,
@@ -13,9 +14,11 @@ import {
   BattleContest,
   BattleCompetitor,
   getBattle,
+  getCachedBattle,
   castVote,
   getPersistedBattleVotes,
   cancelBattleVote,
+  invalidateBattleCache,
 } from '@/services/battleDataService';
 import {
   subscribeToContest,
@@ -25,10 +28,14 @@ import {
 } from '@/services/contestService';
 import { resolveImageUrl, shouldBeUnoptimized } from '@/services/storageService';
 import { HAPTIC, haptic } from '@/perf/haptics';
+import { LoadingSpinner } from '@/components/common/LoadingSpinner';
+import { useCohesiveImageGroup } from '@/hooks/useCohesiveImageGroup';
 
 export interface BattleDetailsViewProps {
   battleId: string;
   onBack?: () => void;
+  activeTab?: MainTab;
+  backHref?: string;
 }
 
 function formatBattleDuration(battle: BattleContest): { primary: string; secondary?: string } {
@@ -81,12 +88,21 @@ function formatBattleDuration(battle: BattleContest): { primary: string; seconda
   return { primary: 'Ongoing', secondary: 'Open voting' };
 }
 
-export function BattleDetailsView({ battleId, onBack }: BattleDetailsViewProps) {
+export function BattleDetailsView({
+  battleId,
+  onBack,
+  activeTab = 'contests',
+  backHref = '/',
+}: BattleDetailsViewProps) {
   const router = useRouter();
 
-  const [battle, setBattle] = useState<BattleContest | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [selectedCompetitorId, setSelectedCompetitorId] = useState<string | null>(null);
+  const cachedInitial = useMemo(() => getCachedBattle(battleId), [battleId]);
+  const [battle, setBattle] = useState<BattleContest | null>(() => cachedInitial);
+  const [loading, setLoading] = useState(() => !cachedInitial);
+  const [selectedCompetitorId, setSelectedCompetitorId] = useState<string | null>(() => {
+    const persisted = getPersistedBattleVotes();
+    return persisted[battleId] || cachedInitial?.userVotedId || null;
+  });
   const [isSaved, setIsSaved] = useState(false);
   const [savingToggle, setSavingToggle] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -99,8 +115,15 @@ export function BattleDetailsView({ battleId, onBack }: BattleDetailsViewProps) 
 
   useEffect(() => {
     let mounted = true;
-    async function load() {
+    const warm = getCachedBattle(battleId);
+    if (warm) {
+      setBattle(warm);
+      setLoading(false);
+    } else {
       setLoading(true);
+    }
+
+    async function load() {
       setIsSaved(isContestSavedLocally(battleId));
 
       const [data, subsRes] = await Promise.all([
@@ -136,6 +159,15 @@ export function BattleDetailsView({ battleId, onBack }: BattleDetailsViewProps) 
   const comp1 = battle?.competitors[0];
   const comp2 = battle?.competitors[1];
 
+  const contenderPhotoUrls = useMemo(
+    () => [comp1?.photoUrl, comp2?.photoUrl],
+    [comp1?.photoUrl, comp2?.photoUrl]
+  );
+  const { ready: pairPhotosReady } = useCohesiveImageGroup(contenderPhotoUrls, {
+    enabled: Boolean(comp1 && comp2),
+    timeoutMs: 1350,
+  });
+
   const durationInfo = useMemo(
     () => (battle ? formatBattleDuration(battle) : { primary: 'Ongoing' }),
     [battle]
@@ -150,6 +182,7 @@ export function BattleDetailsView({ battleId, onBack }: BattleDetailsViewProps) 
       const isCancelling = selectedCompetitorId === competitorId;
       haptic(isCancelling ? HAPTIC.unvote : HAPTIC.vote);
 
+      invalidateBattleCache(battle.id);
       if (isCancelling) {
         setSelectedCompetitorId(null);
         showToast('Vote removed');
@@ -160,7 +193,7 @@ export function BattleDetailsView({ battleId, onBack }: BattleDetailsViewProps) 
         await castVote(battle.id, competitorId);
       }
 
-      const updated = await getBattle(battle.id);
+      const updated = await getBattle(battle.id, { forceRefresh: true });
       if (updated) setBattle(updated);
     },
     [battle, selectedCompetitorId, showToast]
@@ -243,10 +276,9 @@ export function BattleDetailsView({ battleId, onBack }: BattleDetailsViewProps) 
   if (loading) {
     return (
       <div className="min-h-screen bg-bg text-ink flex flex-col">
-        <PageHeader title="Battle" backHref="/?tab=battles" onBack={onBack} />
+        <PageHeader title="Battle" activeTab={activeTab} backHref={backHref} onBack={onBack} />
         <div className="flex-1 flex flex-col items-center justify-center p-6">
-          <div className="w-10 h-10 rounded-full border-2 border-accent border-t-transparent animate-spin mb-3" />
-          <p className="text-xs text-muted">Loading battle...</p>
+          <LoadingSpinner size="lg" />
         </div>
       </div>
     );
@@ -255,15 +287,15 @@ export function BattleDetailsView({ battleId, onBack }: BattleDetailsViewProps) 
   if (!battle || !comp1 || !comp2) {
     return (
       <div className="min-h-screen bg-bg text-ink flex flex-col">
-        <PageHeader title="Battle" backHref="/?tab=battles" onBack={onBack} />
+        <PageHeader title="Battle" activeTab={activeTab} backHref={backHref} onBack={onBack} />
         <main className="flex-1 p-6 flex flex-col items-center justify-center space-y-4 text-center">
           <p className="text-sm text-muted">Battle not found or has concluded.</p>
           <button
             type="button"
-            onClick={onBack || (() => router.push('/?tab=battles'))}
+            onClick={onBack || (() => router.push(backHref))}
             className="px-5 py-2.5 rounded-full bg-surface-2 hover:bg-line text-xs font-semibold text-ink transition-colors border border-line"
           >
-            Return to Battles
+            {activeTab === 'battles' ? 'Return to Battles' : 'Back to Contests'}
           </button>
         </main>
       </div>
@@ -277,40 +309,42 @@ export function BattleDetailsView({ battleId, onBack }: BattleDetailsViewProps) 
   const comp1Percent = Math.round(comp1.percentage);
   const comp2Percent = 100 - comp1Percent;
 
-  const headerActions = (
-    <>
-      <button
-        type="button"
-        onClick={handleShare}
-        aria-label="Share battle"
-        className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-surface text-ink border border-line transition-colors active:scale-95 hover:border-line-strong"
-      >
-        <Share2 size={17} strokeWidth={2.2} />
-      </button>
-
+  const inlineActionButtons = (
+    <div className="flex items-center gap-1.5 shrink-0">
       <button
         type="button"
         onClick={handleToggleSave}
         disabled={savingToggle}
         aria-label={isSaved ? 'Remove from saved' : 'Save battle'}
-        className={`grid h-10 w-10 shrink-0 place-items-center rounded-full border transition-colors ${
+        title={isSaved ? 'Saved' : 'Save'}
+        className={`grid h-9 w-9 place-items-center rounded-full border transition-colors cursor-pointer ${
           isSaved
-            ? 'bg-accent/15 border-accent text-accent'
-            : 'bg-surface border-line text-ink hover:border-line-strong'
+            ? 'border-accent/60 bg-accent/15 text-accent'
+            : 'border-line bg-surface text-muted hover:text-ink hover:border-line-strong'
         }`}
       >
-        <Bookmark size={17} strokeWidth={2.2} className={isSaved ? 'fill-accent' : ''} />
+        <Bookmark size={16} strokeWidth={2.1} className={isSaved ? 'fill-accent' : ''} />
       </button>
-    </>
+
+      <button
+        type="button"
+        onClick={handleShare}
+        aria-label="Share battle"
+        title="Share"
+        className="grid h-9 w-9 place-items-center rounded-full border border-line bg-surface text-muted hover:text-ink hover:border-line-strong transition-colors cursor-pointer active:scale-95"
+      >
+        <Share2 size={16} strokeWidth={2.1} />
+      </button>
+    </div>
   );
 
   return (
-    <div className="min-h-screen bg-bg text-ink selection:bg-accent/30 pb-16">
+    <div className="min-h-screen bg-bg text-ink selection:bg-accent/30 pb-12 lg:pb-10">
       <PageHeader
         title="Battle"
-        backHref="/?tab=battles"
+        activeTab={activeTab}
+        backHref={backHref}
         onBack={onBack}
-        actions={headerActions}
       />
 
       {toastMessage && (
@@ -323,25 +357,36 @@ export function BattleDetailsView({ battleId, onBack }: BattleDetailsViewProps) 
         </div>
       )}
 
-      {/* Dual-Mode ~70/30 Editorial Showcase: Mobile stacked -> Desktop 70% Frameless Battle Miniature / 30% Sticky Overview */}
-      <main className="mx-auto w-full max-w-[1440px] page-edge-pad pt-3 md:pt-5 lg:pt-7">
+      {/* Responsive Editorial Battle Showcase: Mobile vertical stack -> Tablet & Desktop ~70/30 split */}
+      <main className="mx-auto w-full max-w-[1440px] page-edge-pad pt-3 md:pt-4 lg:pt-5">
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_380px] gap-4 md:gap-5 lg:gap-7 lg:items-start">
-          {/* ── MOBILE HEADER (<lg only) ── */}
-          <div className="lg:hidden space-y-1.5">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-accent">
-              {battle.category || 'Opinion Arena'}
-            </p>
-            <h1 className="font-display text-2xl sm:text-3xl font-bold text-ink tracking-tight leading-snug">
-              {battle.title}
-            </h1>
-            {battle.description && (
-              <p className="text-xs sm:text-sm text-muted leading-relaxed">{battle.description}</p>
-            )}
+          {/* ── MOBILE / TABLET PORTRAIT HEADER (<lg only): Title Left + Save/Share Right ── */}
+          <div className="lg:hidden flex items-start justify-between gap-3">
+            <div className="min-w-0 space-y-1">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-accent">
+                {battle.category || 'Opinion Arena'}
+              </p>
+              <h1 className="font-display text-xl sm:text-2xl font-bold text-ink tracking-tight leading-snug">
+                {battle.title}
+              </h1>
+            </div>
+            {inlineActionButtons}
           </div>
 
-          {/* ── LEFT STAGE (~70%): Clean Frameless Miniature of the Battles Page ── */}
-          <div className="min-w-0 flex flex-col gap-3.5 md:gap-4">
-            <div className="relative grid grid-cols-2 gap-2 sm:gap-3 md:gap-3.5 select-none">
+          {/* ── LEFT STAGE (~70%): Vertical stack on phone (top/bottom) -> Side-by-side on tablet & desktop ── */}
+          <div className="min-w-0 flex flex-col gap-3 md:gap-3.5 relative">
+            {/* Single centered spinner while both contender photos decode together */}
+            {!pairPhotosReady && (
+              <div className="absolute inset-0 z-30 flex items-center justify-center bg-bg/70 backdrop-blur-[1px] rounded-2xl pointer-events-none">
+                <LoadingSpinner size="lg" />
+              </div>
+            )}
+
+            <div
+              className={`relative grid grid-cols-1 md:grid-cols-2 card-gap select-none transition-opacity duration-300 ease-out ${
+                pairPhotosReady ? 'opacity-100' : 'opacity-0'
+              }`}
+            >
               {/* Contender 1 (Side A — Brass) */}
               <div
                 role="button"
@@ -355,7 +400,7 @@ export function BattleDetailsView({ battleId, onBack }: BattleDetailsViewProps) 
                     handleVote(comp1.id);
                   }
                 }}
-                className={`group relative aspect-[3/4] sm:aspect-[4/5] lg:aspect-auto lg:h-[min(72vh,680px)] w-full overflow-hidden transition-all duration-300 origin-center rounded-2xl md:rounded-[24px] border bg-surface cursor-pointer ${
+                className={`group relative aspect-[4/3] sm:aspect-[16/10] md:aspect-[4/5] md:max-h-[clamp(280px,calc(100dvh-210px),500px)] lg:aspect-auto lg:max-h-none lg:h-[clamp(300px,calc(100dvh-216px),600px)] w-full overflow-hidden transition-all duration-300 origin-center rounded-2xl md:rounded-[22px] border bg-surface cursor-pointer ${
                   isSelected1
                     ? 'scale-[0.985] border-side-a ring-2 ring-side-a/85 shadow-[0_0_32px_rgba(196,165,116,0.28)] z-10'
                     : isSelected2
@@ -372,7 +417,7 @@ export function BattleDetailsView({ battleId, onBack }: BattleDetailsViewProps) 
                   className={`object-cover object-center transition-transform duration-700 ease-out ${
                     isSelected1 ? 'scale-[1.02]' : 'group-hover:scale-[1.035]'
                   }`}
-                  sizes="(max-width: 1024px) 48vw, 36vw"
+                  sizes="(max-width: 767px) 96vw, (max-width: 1024px) 48vw, 36vw"
                   referrerPolicy="no-referrer"
                 />
 
@@ -457,7 +502,7 @@ export function BattleDetailsView({ battleId, onBack }: BattleDetailsViewProps) 
                     handleVote(comp2.id);
                   }
                 }}
-                className={`group relative aspect-[3/4] sm:aspect-[4/5] lg:aspect-auto lg:h-[min(72vh,680px)] w-full overflow-hidden transition-all duration-300 origin-center rounded-2xl md:rounded-[24px] border bg-surface cursor-pointer ${
+                className={`group relative aspect-[4/3] sm:aspect-[16/10] md:aspect-[4/5] md:max-h-[clamp(280px,calc(100dvh-210px),500px)] lg:aspect-auto lg:max-h-none lg:h-[clamp(300px,calc(100dvh-216px),600px)] w-full overflow-hidden transition-all duration-300 origin-center rounded-2xl md:rounded-[22px] border bg-surface cursor-pointer ${
                   isSelected2
                     ? 'scale-[0.985] border-side-b ring-2 ring-side-b/85 shadow-[0_0_32px_rgba(138,160,196,0.28)] z-10'
                     : isSelected1
@@ -474,7 +519,7 @@ export function BattleDetailsView({ battleId, onBack }: BattleDetailsViewProps) 
                   className={`object-cover object-center transition-transform duration-700 ease-out ${
                     isSelected2 ? 'scale-[1.02]' : 'group-hover:scale-[1.035]'
                   }`}
-                  sizes="(max-width: 1024px) 48vw, 36vw"
+                  sizes="(max-width: 767px) 96vw, (max-width: 1024px) 48vw, 36vw"
                   referrerPolicy="no-referrer"
                 />
 
@@ -584,11 +629,14 @@ export function BattleDetailsView({ battleId, onBack }: BattleDetailsViewProps) 
 
           {/* ── RIGHT COLUMN (~30%): Editorial Brief, Duration, Contender Introductions & Save Action ── */}
           <aside className="lg-sticky space-y-5 lg:rounded-2xl lg:bg-surface/90 lg:border lg:border-line lg:p-5 xl:p-6">
-            {/* Desktop Title & Contest Theme Description */}
+            {/* Desktop Title & Inline Save/Share Controls */}
             <div className="hidden lg:block space-y-2">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-accent">
-                {battle.category || 'Opinion Arena'}
-              </p>
+              <div className="flex items-start justify-between gap-3">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-accent pt-1.5">
+                  {battle.category || 'Opinion Arena'}
+                </p>
+                {inlineActionButtons}
+              </div>
               <h1 className="font-display text-2xl xl:text-[26px] font-bold text-ink tracking-tight leading-tight">
                 {battle.title}
               </h1>
@@ -596,6 +644,13 @@ export function BattleDetailsView({ battleId, onBack }: BattleDetailsViewProps) 
                 <p className="text-[13px] text-muted leading-relaxed pt-1">{battle.description}</p>
               )}
             </div>
+
+            {/* Mobile Description (placed cleanly below battle photos & vote bar) */}
+            {battle.description && (
+              <p className="lg:hidden text-sm text-muted leading-relaxed">
+                {battle.description}
+              </p>
+            )}
 
             {/* Duration & Live Tally */}
             <div className="flex items-center justify-between gap-3 py-3 border-y border-line/80">

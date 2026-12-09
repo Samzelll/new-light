@@ -67,10 +67,33 @@ const FALLBACK_PAIRS: Record<string, [Partial<BattleCompetitor>, Partial<BattleC
   ],
 };
 
+const BATTLE_CACHE_TTL_MS = 90 * 1000;
+const battleMemoryCache = new Map<string, { data: BattleContest; ts: number }>();
+
+export function getCachedBattle(contestId?: string): BattleContest | null {
+  if (!contestId) return null;
+  const hit = battleMemoryCache.get(contestId);
+  if (hit && Date.now() - hit.ts < BATTLE_CACHE_TTL_MS) {
+    return hit.data;
+  }
+  return null;
+}
+
+export function invalidateBattleCache(contestId?: string): void {
+  if (contestId) {
+    battleMemoryCache.delete(contestId);
+  } else {
+    battleMemoryCache.clear();
+  }
+}
+
 /**
  * Fetch a single battle contest and its 1v1 competitors with vote stats.
  */
-export async function getBattle(contestId?: string): Promise<BattleContest | null> {
+export async function getBattle(
+  contestId?: string,
+  options: { forceRefresh?: boolean } = {}
+): Promise<BattleContest | null> {
   try {
     let targetId = contestId;
 
@@ -83,16 +106,22 @@ export async function getBattle(contestId?: string): Promise<BattleContest | nul
 
     if (!targetId) targetId = 'contest-battle-01';
 
-    const { data: contest } = await getContestById(targetId);
+    if (!options.forceRefresh) {
+      const cached = getCachedBattle(targetId);
+      if (cached) return cached;
+    }
+
+    const [contestRes, participantsRes, votesRes] = await Promise.all([
+      getContestById(targetId),
+      getParticipants(targetId, 'approved'),
+      getContestVotes(targetId).catch(() => ({ data: [], error: null })),
+    ]);
+
+    const contest = contestRes.data;
     if (!contest) return null;
 
-    // Fetch participants
-    const { data: participantsData } = await getParticipants(targetId, 'approved');
-    const participants = participantsData || [];
-
-    // Fetch votes with trust_weight from Firestore
-    const { data: votesData } = await getContestVotes(targetId);
-    const votes = votesData || [];
+    const participants = participantsRes.data || [];
+    const votes = votesRes.data || [];
     const totalVotes = votes.length;
 
     // Check current Firebase Auth user for existing vote
@@ -167,7 +196,7 @@ export async function getBattle(contestId?: string): Promise<BattleContest | nul
       isUserPick: userVotedId === p2Id,
     };
 
-    return {
+    const battleResult: BattleContest = {
       id: contest.id,
       title: contest.title?.toUpperCase() || 'BATTLE ARENA',
       description: contest.description || 'Duel of two strongest works. Vote for the most atmospheric shot.',
@@ -182,6 +211,12 @@ export async function getBattle(contestId?: string): Promise<BattleContest | nul
       votingEnd: contest.voting_end ?? null,
       createdAt: contest.created_at ?? null,
     };
+
+    battleMemoryCache.set(targetId, { data: battleResult, ts: Date.now() });
+    if (contest.id !== targetId) {
+      battleMemoryCache.set(contest.id, { data: battleResult, ts: Date.now() });
+    }
+    return battleResult;
   } catch (err) {
     console.error('Error fetching battle contest:', err);
     return null;
@@ -227,6 +262,7 @@ export async function castVote(
 ): Promise<{ success: boolean; error?: string }> {
   // Always persist locally first so votes are never lost even if guest/offline
   persistBattleVote(contestId, participantId);
+  invalidateBattleCache(contestId);
 
   try {
     let trustWeight = 1.0;

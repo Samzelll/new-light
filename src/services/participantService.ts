@@ -84,10 +84,49 @@ async function hydrateParticipantProfiles(list: Participant[]): Promise<Particip
   }));
 }
 
-export async function getParticipants(
+const PARTICIPANTS_CACHE_TTL_MS = 2 * 60 * 1000;
+const participantsMemoryCache = new Map<string, { data: Participant[]; ts: number }>();
+
+export function getCachedParticipants(
   contestId: string,
   status: Participant['status'] | 'all' = 'approved'
+): Participant[] | null {
+  if (!contestId) return null;
+  const hit = participantsMemoryCache.get(`${contestId}:${status}`);
+  if (hit && Date.now() - hit.ts < PARTICIPANTS_CACHE_TTL_MS) {
+    return hit.data;
+  }
+  const seedRows = SEED_PARTICIPANTS.filter(
+    (p) => p.contest_id === contestId && (status === 'all' || p.status === status)
+  );
+  return seedRows.length > 0 ? seedRows : null;
+}
+
+export function invalidateParticipantsCache(contestId?: string): void {
+  if (!contestId) {
+    participantsMemoryCache.clear();
+    return;
+  }
+  for (const key of participantsMemoryCache.keys()) {
+    if (key.startsWith(`${contestId}:`)) {
+      participantsMemoryCache.delete(key);
+    }
+  }
+}
+
+export async function getParticipants(
+  contestId: string,
+  status: Participant['status'] | 'all' = 'approved',
+  options: { forceRefresh?: boolean } = {}
 ): Promise<{ data: Participant[]; error: string | null }> {
+  const cacheKey = `${contestId}:${status}`;
+  if (!options.forceRefresh) {
+    const hit = participantsMemoryCache.get(cacheKey);
+    if (hit && Date.now() - hit.ts < PARTICIPANTS_CACHE_TTL_MS) {
+      return { data: hit.data, error: null };
+    }
+  }
+
   let firestoreRows: Participant[] = [];
 
   try {
@@ -126,6 +165,7 @@ export async function getParticipants(
   );
 
   const hydrated = await hydrateParticipantProfiles(sorted);
+  participantsMemoryCache.set(cacheKey, { data: hydrated, ts: Date.now() });
   return { data: hydrated, error: null };
 }
 
@@ -171,6 +211,7 @@ export async function addBattleParticipant(
 
   try {
     await setDoc(doc(db, 'participants', id), participantDoc);
+    invalidateParticipantsCache(payload.contestId);
     const [hydrated] = await hydrateParticipantProfiles([participantDoc]);
     return { data: hydrated, error: null };
   } catch (err) {
@@ -217,6 +258,7 @@ export async function addBattleParticipants(
     }
   }
 
+  invalidateParticipantsCache(contestId);
   return { data: created, error: null };
 }
 
@@ -225,6 +267,7 @@ export async function deleteParticipant(
 ): Promise<{ success: boolean; error: string | null }> {
   try {
     await deleteDoc(doc(db, 'participants', participantId));
+    invalidateParticipantsCache();
     return { success: true, error: null };
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `participants/${participantId}`);
@@ -271,6 +314,7 @@ export async function submitApplication(
 
   try {
     await setDoc(doc(db, 'participants', id), docData);
+    invalidateParticipantsCache(payload.contestId);
     const [hydrated] = await hydrateParticipantProfiles([docData]);
     return { data: hydrated, error: null };
   } catch (err) {
