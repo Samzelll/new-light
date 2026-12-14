@@ -5,10 +5,12 @@ import { ChromeProvider } from './ChromeContext';
 import SideDrawer from '../layout/SideDrawer';
 import { DemographicsModal } from '../onboarding/DemographicsModal';
 import { NavigationProgress } from './NavigationProgress';
+import { MapsQuotaGuard } from '../maps/MapsQuotaGuard';
 
 export function AppShell({ children }: { children: ReactNode }) {
   return (
     <ChromeProvider>
+      <MapsQuotaGuard />
       <Suspense fallback={null}>
         <NavigationProgress />
       </Suspense>

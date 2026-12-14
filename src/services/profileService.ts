@@ -1,28 +1,14 @@
-import {
-  collection,
-  doc,
-  getDoc,
-  getDocs,
-  limit,
-  query,
-  setDoc,
-  updateDoc,
-} from 'firebase/firestore';
-import {
-  auth,
-  db,
-  handleFirestoreError,
-  isBootstrapDeveloperEmail,
-  OperationType,
-} from '@/lib/firebase';
+import { getActiveAuthUser, isBootstrapDeveloperEmail } from '@/lib/firebase';
+import { apiFetch } from '@/lib/apiClient';
 import type { SubscriptionTier, UserRole } from '@/constants/permissions';
+import type { UserDemographics } from '@/types/analytics';
 import {
+  cacheServerDemographics,
   getUserRoleOverride,
   getUserSubscriptionTier,
   setUserRoleOverride,
 } from './analyticsService';
 import { resolveImageUrl } from './storageService';
-import { SEED_PROFILES } from './seedData';
 
 export interface Profile {
   id: string;
@@ -47,13 +33,19 @@ export interface UserTrust {
   last_updated: string;
 }
 
-function hydrateProfile(profile: Profile, emailForBootstrap?: string | null): Profile {
-  const roleOverride = getUserRoleOverride(profile.id);
-  const currentAuth = auth.currentUser;
+function hydrateProfile(
+  profile: Profile,
+  emailForBootstrap?: string | null,
+  fromServer = false
+): Profile {
+  const currentAuth = getActiveAuthUser();
   const resolvedEmail =
     emailForBootstrap ?? (currentAuth?.uid === profile.id ? currentAuth.email : null);
 
-  let effectiveRole: UserRole = roleOverride || profile.role;
+  let effectiveRole: UserRole = fromServer
+    ? profile.role
+    : getUserRoleOverride(profile.id) || profile.role;
+
   if (isBootstrapDeveloperEmail(resolvedEmail)) {
     effectiveRole = 'developer';
   }
@@ -73,25 +65,27 @@ export async function getProfile(
 ): Promise<{ data: Profile | null; error: string | null }> {
   if (!userId) return { data: null, error: 'User ID is required' };
 
-  try {
-    const snap = await getDoc(doc(db, 'profiles', userId));
-    if (snap.exists()) {
-      return { data: hydrateProfile(snap.data() as Profile), error: null };
-    }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.GET, `profiles/${userId}`);
+  const res = await apiFetch<Profile | null>(
+    `/api/profile?id=${encodeURIComponent(userId)}`
+  );
+  if (!res.error && res.data) {
+    return { data: hydrateProfile(res.data, null, true), error: null };
   }
 
-  const seed = SEED_PROFILES.find((p) => p.id === userId);
-  return { data: seed ? hydrateProfile(seed) : null, error: null };
+  return { data: null, error: res.error };
 }
 
 export async function getMyProfile(): Promise<{
   data: Profile | null;
   error: string | null;
 }> {
-  const user = auth.currentUser;
+  const user = getActiveAuthUser();
   if (!user) return { data: null, error: 'Not authenticated' };
+
+  const res = await apiFetch<Profile | null>('/api/profile', { requireAuth: true });
+  if (!res.error && res.data) {
+    return { data: hydrateProfile(res.data, user.email, true), error: null };
+  }
   return getProfile(user.uid);
 }
 
@@ -100,13 +94,10 @@ export async function updateProfile(
     Pick<Profile, 'username' | 'display_name' | 'bio' | 'show_participations' | 'avatar_url'>
   >
 ): Promise<{ data: Profile | null; error: string | null }> {
-  const user = auth.currentUser;
+  const user = getActiveAuthUser();
   if (!user) return { data: null, error: 'Authentication required' };
 
-  const sanitizedUpdates: Record<string, unknown> = {
-    updated_at: new Date().toISOString(),
-  };
-
+  const sanitizedUpdates: Record<string, unknown> = {};
   if (updates.username !== undefined && updates.username !== null) {
     sanitizedUpdates.username = updates.username.trim().slice(0, 64);
   }
@@ -125,41 +116,46 @@ export async function updateProfile(
       : null;
   }
 
-  try {
-    await updateDoc(doc(db, 'profiles', user.uid), sanitizedUpdates);
-    return getProfile(user.uid);
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `profiles/${user.uid}`);
+  const res = await apiFetch<Profile | null>('/api/profile', {
+    method: 'PATCH',
+    body: sanitizedUpdates,
+    requireAuth: true,
+  });
+
+  if (res.error) {
+    return { data: null, error: res.error };
   }
+
+  return {
+    data: res.data ? hydrateProfile(res.data, user.email, true) : null,
+    error: null,
+  };
 }
 
 export async function getMyTrust(): Promise<{
   data: UserTrust | null;
   error: string | null;
 }> {
-  const user = auth.currentUser;
+  const user = getActiveAuthUser();
   if (!user) return { data: null, error: null };
 
-  try {
-    const snap = await getDoc(doc(db, 'user_trust', user.uid));
-    if (snap.exists()) {
-      return { data: snap.data() as UserTrust, error: null };
-    }
-    return {
-      data: {
-        user_id: user.uid,
-        score: 1.0,
-        level: 'new',
-        days_active: 1,
-        contests_voted: 0,
-        vote_diversity: 0,
-        last_updated: new Date().toISOString(),
-      },
-      error: null,
-    };
-  } catch (err) {
-    handleFirestoreError(err, OperationType.GET, `user_trust/${user.uid}`);
+  const res = await apiFetch<UserTrust>('/api/profile/trust', { requireAuth: true });
+  if (!res.error && res.data) {
+    return { data: res.data, error: null };
   }
+
+  return {
+    data: {
+      user_id: user.uid,
+      score: 1.0,
+      level: 'new',
+      days_active: 1,
+      contests_voted: 0,
+      vote_diversity: 0,
+      last_updated: new Date().toISOString(),
+    },
+    error: null,
+  };
 }
 
 const inflightProfileSyncs = new Map<string, Promise<Profile>>();
@@ -176,96 +172,44 @@ export function ensureProfileExists(
   }
 
   const run = (async (): Promise<Profile> => {
+    const syncRes = await apiFetch<{
+      profile: Profile;
+      trust: UserTrust;
+      demographics: UserDemographics;
+    }>('/api/auth/sync', {
+      method: 'POST',
+      requireAuth: true,
+    });
+
+    if (!syncRes.error && syncRes.data?.profile) {
+      if (syncRes.data.demographics) {
+        cacheServerDemographics(syncRes.data.demographics);
+      }
+      return hydrateProfile(syncRes.data.profile, email, true);
+    }
+
+    // Resilient fallback if network is temporarily unreachable during initial hydration
     const now = new Date().toISOString();
     const isBootstrapDev = isBootstrapDeveloperEmail(email);
     const rawPrefix = email.split('@')[0]?.trim() || '';
     const fallbackUsername = (rawPrefix || `user_${userId.slice(0, 6)}`).slice(0, 64);
 
-    let existingProfile: Profile | null = null;
-    const profileRef = doc(db, 'profiles', userId);
-    try {
-      const snap = await getDoc(profileRef);
-      if (snap.exists()) {
-        existingProfile = snap.data() as Profile;
-        if (isBootstrapDev && existingProfile.role !== 'developer') {
-          try {
-            await updateDoc(profileRef, {
-              role: 'developer',
-              updated_at: now,
-            });
-          } catch {
-            // Current Firestore rules may restrict role elevation to legacy admin email until migrated to user's own backend
-          }
-          existingProfile = { ...existingProfile, role: 'developer', updated_at: now };
-        }
-      } else {
-        const baseDoc = {
-          id: userId,
-          username: fallbackUsername,
-          display_name: displayName?.trim().slice(0, 100) || fallbackUsername,
-          avatar_url: avatarUrl ? avatarUrl.slice(0, 250000) : null,
-          bio: null,
-          role: (isBootstrapDev ? 'developer' : 'user') as UserRole,
-          show_participations: true,
-          created_at: now,
-          updated_at: now,
-        };
-        try {
-          await setDoc(profileRef, baseDoc);
-          existingProfile = baseDoc;
-        } catch {
-          if (isBootstrapDev) {
-            const safeDoc = { ...baseDoc, role: 'user' as UserRole };
-            await setDoc(profileRef, safeDoc);
-            existingProfile = { ...safeDoc, role: 'developer' };
-          } else {
-            throw new Error('Failed to create profile document');
-          }
-        }
-      }
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `profiles/${userId}`);
-    }
-
-    // Ensure owner-only PII record in users_private/{userId}
-    if (email) {
-      try {
-        const privRef = doc(db, 'users_private', userId);
-        const privSnap = await getDoc(privRef);
-        if (!privSnap.exists()) {
-          await setDoc(privRef, {
-            uid: userId,
-            email: email.slice(0, 254),
-            created_at: now,
-          });
-        }
-      } catch (err) {
-        console.warn('users_private sync notice:', err);
-      }
-    }
-
-    // Ensure user_trust/{userId} exists
-    try {
-      const trustRef = doc(db, 'user_trust', userId);
-      const trustSnap = await getDoc(trustRef);
-      if (!trustSnap.exists()) {
-        const initialScore = isBootstrapDev ? 20 : 1.0;
-        const initialLevel = isBootstrapDev ? 'senior' : 'new';
-        await setDoc(trustRef, {
-          user_id: userId,
-          score: initialScore,
-          level: initialLevel,
-          days_active: 1,
-          contests_voted: 0,
-          vote_diversity: 0,
-          last_updated: now,
-        });
-      }
-    } catch (err) {
-      console.warn('user_trust sync notice:', err);
-    }
-
-    return hydrateProfile(existingProfile, email);
+    return hydrateProfile(
+      {
+        id: userId,
+        username: fallbackUsername,
+        display_name: displayName?.trim().slice(0, 100) || fallbackUsername,
+        avatar_url: avatarUrl ? avatarUrl.slice(0, 250000) : null,
+        bio: null,
+        role: isBootstrapDev ? 'developer' : 'user',
+        subscription_tier: isBootstrapDev ? 'pro' : 'free',
+        show_participations: true,
+        created_at: now,
+        updated_at: now,
+      },
+      email,
+      false
+    );
   })();
 
   inflightProfileSyncs.set(userId, run);
@@ -274,59 +218,104 @@ export function ensureProfileExists(
   });
 }
 
-const FIRESTORE_ALLOWED_ROLES = new Set<string>([
-  'user',
-  'creator',
-  'moderator',
-  'admin',
-  'developer',
-]);
-
 export async function setUserRole(
   targetUserId: string,
   role: UserRole
 ): Promise<{ error: string | null }> {
-  // Always persist in SQL-ready role registry so extended 7-role RBAC (expert, partner, business_partner) works seamlessly
+  const res = await apiFetch<{ profile: Profile }>('/api/admin/users', {
+    method: 'PATCH',
+    body: { targetUid: targetUserId, role },
+    requireAuth: true,
+  });
+
+  if (res.error) {
+    return { error: res.error };
+  }
+
   setUserRoleOverride(targetUserId, role);
-
-  if (!FIRESTORE_ALLOWED_ROLES.has(role)) {
-    return { error: null };
-  }
-
-  try {
-    await updateDoc(doc(db, 'profiles', targetUserId), {
-      role,
-      updated_at: new Date().toISOString(),
-    });
-    return { error: null };
-  } catch (err) {
-    console.warn('Firestore role sync fallback (stored in local override):', err);
-    return { error: null };
-  }
+  return { error: null };
 }
 
 export async function getAllProfilesForAdmin(): Promise<{
   data: Profile[];
   error: string | null;
 }> {
-  let remoteProfiles: Profile[] = [];
-  try {
-    const snap = await getDocs(query(collection(db, 'profiles'), limit(100)));
-    remoteProfiles = snap.docs.map((d) => hydrateProfile(d.data() as Profile));
-  } catch (err) {
-    console.warn('Admin profiles list fallback to seed + current user:', err);
-  }
+  const res = await apiFetch<{ profiles: Profile[] }>('/api/admin/users', {
+    requireAuth: true,
+  });
 
-  const merged = new Map<string, Profile>();
-  for (const seed of SEED_PROFILES) {
-    merged.set(seed.id, hydrateProfile(seed));
-  }
-  for (const p of remoteProfiles) {
-    merged.set(p.id, p);
+  const remoteProfiles =
+    !res.error && Array.isArray(res.data?.profiles)
+      ? res.data.profiles.map((p) => hydrateProfile(p, null, true))
+      : [];
+
+  return {
+    data: remoteProfiles,
+    error: res.error,
+  };
+}
+
+export interface PublicProfileEntry {
+  id: string;
+  contest_id: string;
+  contest_title: string;
+  contest_status: string;
+  contest_type: string;
+  entry_title: string;
+  photo_url: string | null;
+  photos_count: number;
+  is_winner: boolean;
+  badge_note: string | null;
+  submitted_at: string;
+}
+
+export interface PublicProfileResponse {
+  profile: {
+    id: string;
+    username: string;
+    display_name: string | null;
+    avatar_url: string | null;
+    bio: string | null;
+    role: UserRole;
+    show_participations: boolean;
+    created_at: string;
+  };
+  trust: {
+    score: number;
+    level: 'new' | 'regular' | 'trusted' | 'senior';
+  };
+  stats: {
+    entries_count: number;
+    wins_count: number;
+    votes_count: number;
+  };
+  entries: PublicProfileEntry[];
+}
+
+export async function getPublicProfileByUsername(username: string): Promise<{
+  data: PublicProfileResponse | null;
+  error: string | null;
+}> {
+  const clean = username.trim().replace(/^@/, '');
+  if (!clean) return { data: null, error: 'Username is required' };
+
+  const res = await apiFetch<PublicProfileResponse>(
+    `/api/profile/${encodeURIComponent(clean)}`
+  );
+  if (res.error || !res.data) {
+    return { data: null, error: res.error || 'Creator profile not found' };
   }
 
   return {
-    data: Array.from(merged.values()),
+    data: {
+      ...res.data,
+      profile: {
+        ...res.data.profile,
+        avatar_url: res.data.profile.avatar_url
+          ? resolveImageUrl(res.data.profile.avatar_url, 'avatars')
+          : null,
+      },
+    },
     error: null,
   };
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { BarChart3, Lock, ShieldCheck, Tag } from 'lucide-react';
 import {
   canViewHiddenAnalyticsTags,
@@ -8,12 +8,14 @@ import {
 } from '@/constants/permissions';
 import {
   buildAnonymizedAnalyticsReports,
+  fetchAnonymizedAnalyticsReports,
   getAllContestAnalyticsMeta,
 } from '@/services/analyticsService';
 import {
   ANALYTICS_DOMAIN_LABELS,
   MIN_ANONYMOUS_COHORT_K,
   type AnonymizedCohortBreakdown,
+  type AnonymizedDimensionReport,
 } from '@/types/analytics';
 
 export interface AnalyticsInsightsPanelProps {
@@ -28,10 +30,26 @@ export function AnalyticsInsightsPanel({ viewerRole }: AnalyticsInsightsPanelPro
 
   const canSeeHiddenTags = canViewHiddenAnalyticsTags(viewerRole);
 
-  const reports = useMemo(
+  const fallbackReports = useMemo(
     () => buildAnonymizedAnalyticsReports(viewerRole, { trustedOnly }),
     [viewerRole, trustedOnly]
   );
+  const [reports, setReports] = useState<AnonymizedDimensionReport[]>(fallbackReports);
+
+  useEffect(() => {
+    let active = true;
+    setReports(fallbackReports);
+    fetchAnonymizedAnalyticsReports(viewerRole, { trustedOnly })
+      .then((liveReports) => {
+        if (active && liveReports.length > 0) {
+          setReports(liveReports);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [viewerRole, trustedOnly, fallbackReports]);
 
   const classifiedContests = useMemo(() => {
     if (!canSeeHiddenTags) return [];

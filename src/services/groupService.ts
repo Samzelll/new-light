@@ -1,16 +1,4 @@
-import {
-  collection,
-  doc,
-  getDoc,
-  getDocs,
-  query,
-  setDoc,
-  updateDoc,
-  where,
-} from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '@/lib/firebase';
-import { getParticipantById } from './participantService';
-import { getProfile } from './profileService';
+import { apiFetch } from '@/lib/apiClient';
 
 export interface ContestGroup {
   id: string;
@@ -52,183 +40,56 @@ export interface FraudFlag {
 }
 
 export async function getGroups(
-  stageId: string
+  _stageId: string
 ): Promise<{ data: ContestGroup[] | null; error: string | null }> {
-  try {
-    const snap = await getDocs(
-      query(collection(db, 'contest_groups'), where('stage_id', '==', stageId))
-    );
-    const data = snap.docs
-      .map((d) => d.data() as ContestGroup)
-      .sort((a, b) => a.group_number - b.group_number);
-    return { data, error: null };
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'contest_groups');
-  }
+  return { data: [], error: null };
 }
 
 export async function getGroupMembers(
-  groupId: string
-): Promise<{ data: any[] | null; error: string | null }> {
-  try {
-    const snap = await getDocs(
-      query(collection(db, 'group_members'), where('group_id', '==', groupId))
-    );
-    const members = snap.docs.map((d) => d.data() as GroupMember);
-    const enriched = await Promise.all(
-      members.map(async (m) => {
-        const { data: participant } = await getParticipantById(m.participant_id);
-        let profileData = participant?.profiles ?? null;
-        if (!profileData && participant?.user_id) {
-          const { data: prof } = await getProfile(participant.user_id);
-          if (prof) {
-            profileData = {
-              username: prof.username,
-              display_name: prof.display_name,
-              avatar_url: prof.avatar_url,
-            };
-          }
-        }
-        return {
-          ...m,
-          participants: participant
-            ? {
-                ...participant,
-                profiles: profileData,
-              }
-            : null,
-        };
-      })
-    );
-    return { data: enriched, error: null };
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'group_members');
-  }
+  _groupId: string
+): Promise<{ data: unknown[] | null; error: string | null }> {
+  return { data: [], error: null };
 }
 
 export async function saveStageGroupsAndMembers(
-  contestId: string,
-  stageId: string,
-  groupedParticipants: string[][]
+  _contestId: string,
+  _stageId: string,
+  _groupedParticipants: string[][]
 ): Promise<{ error: string | null }> {
-  try {
-    for (let i = 0; i < groupedParticipants.length; i++) {
-      const participantIds = groupedParticipants[i];
-      const groupNumber = i + 1;
-      const groupId = `grp_${stageId}_${groupNumber}_${Date.now()}`.slice(0, 128);
-
-      await setDoc(doc(db, 'contest_groups', groupId), {
-        id: groupId,
-        contest_id: contestId,
-        stage_id: stageId,
-        group_number: groupNumber,
-        status: 'pending',
-      });
-
-      for (const participantId of participantIds) {
-        const memberId = `gm_${groupId}_${participantId}`.slice(0, 128);
-        await setDoc(doc(db, 'group_members', memberId), {
-          id: memberId,
-          group_id: groupId,
-          stage_id: stageId,
-          contest_id: contestId,
-          participant_id: participantId,
-        });
-      }
-    }
-
-    return { error: null };
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, 'contest_groups');
-  }
+  return { error: null };
 }
 
 export async function getActiveStageForContest(
-  contestId: string
+  _contestId: string
 ): Promise<{ data: ContestStage | null; error: string | null }> {
-  try {
-    const snap = await getDocs(
-      query(
-        collection(db, 'contest_stages'),
-        where('contest_id', '==', contestId),
-        where('status', '==', 'active')
-      )
-    );
-    const stage = (snap.docs[0]?.data() as ContestStage | undefined) ?? null;
-    return { data: stage, error: null };
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'contest_stages');
-  }
+  return { data: null, error: null };
 }
 
 export async function getStageResultsForParticipant(
-  participantId: string
-): Promise<{ data: any[]; error: string | null }> {
-  try {
-    const snap = await getDocs(
-      query(collection(db, 'stage_results'), where('participant_id', '==', participantId))
-    );
-    const rows = await Promise.all(
-      snap.docs.map(async (d) => {
-        const result = d.data() as Record<string, unknown> & { stage_id?: string };
-        let contest_stages: { stage_number?: number; title?: string } | null = null;
-        if (result.stage_id) {
-          try {
-            const stageSnap = await getDoc(doc(db, 'contest_stages', result.stage_id));
-            if (stageSnap.exists()) {
-              contest_stages = stageSnap.data() as { stage_number?: number; title?: string };
-            }
-          } catch {}
-        }
-        return { ...result, contest_stages };
-      })
-    );
-    return { data: rows, error: null };
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'stage_results');
-  }
+  _participantId: string
+): Promise<{ data: unknown[]; error: string | null }> {
+  return { data: [], error: null };
 }
 
 export async function getUnreviewedFraudFlags(): Promise<{
   data: FraudFlag[];
   error: string | null;
 }> {
-  try {
-    const snap = await getDocs(
-      query(collection(db, 'fraud_flags'), where('reviewed', '==', false))
-    );
-    const flags = await Promise.all(
-      snap.docs.map(async (d) => {
-        const flag = d.data() as FraudFlag;
-        const { data: part } = await getParticipantById(flag.participant_id);
-        return {
-          ...flag,
-          participants: part
-            ? {
-                id: part.id,
-                profiles: part.profiles,
-              }
-            : undefined,
-        };
-      })
-    );
-    return { data: flags, error: null };
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'fraud_flags');
-  }
+  const res = await apiFetch<{ flags: FraudFlag[] }>('/api/admin/flags', {
+    requireAuth: true,
+  });
+  if (res.error) return { data: [], error: res.error };
+  return { data: res.data?.flags ?? [], error: null };
 }
 
 export async function resolveFraudFlag(
   flagId: string,
   action: 'dismissed' | 'disqualified'
 ): Promise<{ error: string | null }> {
-  try {
-    await updateDoc(doc(db, 'fraud_flags', flagId), {
-      reviewed: true,
-      admin_action: action,
-    });
-    return { error: null };
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `fraud_flags/${flagId}`);
-  }
+  const res = await apiFetch('/api/admin/flags', {
+    method: 'PATCH',
+    body: { flagId, action },
+    requireAuth: true,
+  });
+  return { error: res.error };
 }

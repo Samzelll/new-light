@@ -4,7 +4,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import Image from 'next/image';
 import { ImageOff, Camera } from 'lucide-react';
 import { resolveImageUrl, shouldBeUnoptimized } from '@/services/storageService';
-import { isImageWarmed, markImageWarmed } from '@/hooks/useCohesiveImageGroup';
+import { isPhotoDecoded, markPhotoDecoded } from '@/perf/imageScheduler';
 
 export interface LazyImageProps {
   src?: string | null;
@@ -51,7 +51,7 @@ export function LazyImage({
   onLoad,
 }: LazyImageProps) {
   const resolvedSrc = src ? resolveImageUrl(src, 'submissions') : '';
-  const initiallyWarmed = isImageWarmed(resolvedSrc);
+  const initiallyWarmed = isPhotoDecoded(resolvedSrc);
 
   const [isLoaded, setIsLoaded] = useState(initiallyWarmed);
   const [hasError, setHasError] = useState(false);
@@ -59,7 +59,7 @@ export function LazyImage({
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const warmed = isImageWarmed(resolvedSrc);
+    const warmed = isPhotoDecoded(resolvedSrc);
     setIsLoaded(warmed);
     setHasError(false);
     setShouldLoad(priority || warmed);
@@ -87,7 +87,7 @@ export function LazyImage({
   }, [priority, shouldLoad]);
 
   const handleLoad = useCallback(() => {
-    markImageWarmed(resolvedSrc);
+    markPhotoDecoded(resolvedSrc);
     setIsLoaded(true);
     onLoad?.();
   }, [onLoad, resolvedSrc]);

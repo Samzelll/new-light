@@ -185,6 +185,11 @@ export const PinCard = memo(function PinCard({
                 {pin.subtitle}
               </p>
             )}
+            {pin.metaLine && (
+              <p className="text-[11px] text-ink/70 font-medium tabular-nums truncate mt-0.5 drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)]">
+                {pin.metaLine}
+              </p>
+            )}
           </div>
         </div>
       </div>

@@ -1,24 +1,64 @@
 "use client";
 
-import React, { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
+import React, { Suspense, useState, useEffect, useMemo } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import Image from 'next/image';
-import { ArrowLeft, ShieldCheck, Trophy, Swords, Award } from 'lucide-react';
+import { ArrowLeft, Check, ChevronRight } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
+import {
+  getDevAuthConfig,
+  type DevPersonaKey,
+  type DevPersonaOption,
+} from '@/services/authService';
+import { peekPendingVote, type PendingVote } from '@/lib/pendingVote';
+import { PageLoader } from '@/components/common/LoadingSpinner';
 
-export default function AuthPage() {
+function resolveSafeNextPath(raw: string | null): string {
+  if (!raw) return '/profile';
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//')) return '/profile';
+  return trimmed;
+}
+
+function AuthPageContent() {
   const router = useRouter();
-  const { isAuthenticated, isInitialized, signInWithGoogle } = useAuth();
+  const searchParams = useSearchParams();
+  const { isAuthenticated, isInitialized, signInWithGoogle, signInAsDev } = useAuth();
 
+  const nextPath = useMemo(
+    () => resolveSafeNextPath(searchParams.get('next')),
+    [searchParams]
+  );
+
+  const [pendingVote, setPendingVote] = useState<PendingVote | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [activeDevPersona, setActiveDevPersona] = useState<DevPersonaKey | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [devAuthEnabled, setDevAuthEnabled] = useState(false);
+  const [devPersonas, setDevPersonas] = useState<DevPersonaOption[]>([]);
+
+  useEffect(() => {
+    setPendingVote(peekPendingVote());
+  }, []);
 
   useEffect(() => {
     if (isInitialized && isAuthenticated) {
-      router.push('/profile');
+      router.replace(nextPath);
     }
-  }, [isAuthenticated, isInitialized, router]);
+  }, [isAuthenticated, isInitialized, nextPath, router]);
+
+  useEffect(() => {
+    let active = true;
+    getDevAuthConfig().then((cfg) => {
+      if (!active) return;
+      setDevAuthEnabled(cfg.enabled);
+      setDevPersonas(cfg.personas);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleGoogleSignIn = async () => {
     setIsLoading(true);
@@ -28,74 +68,63 @@ export default function AuthPage() {
       setError(authError);
       setIsLoading(false);
     } else {
-      router.push('/profile');
+      router.replace(nextPath);
+    }
+  };
+
+  const handleDevSignIn = async (persona: DevPersonaKey) => {
+    setActiveDevPersona(persona);
+    setError(null);
+    const { error: devError } = await signInAsDev(persona);
+    if (devError) {
+      setError(devError);
+      setActiveDevPersona(null);
+    } else {
+      router.replace(nextPath);
     }
   };
 
   return (
     <div className="min-h-screen bg-bg text-ink flex flex-col items-center justify-center p-4 sm:p-6 lg:p-10 selection:bg-accent/30 font-sans">
-      {/* Dual-Mode: Centered card on mobile → Editorial 12-col split showcase on desktop */}
-      <div className="w-full max-w-md lg:max-w-5xl mx-auto grid grid-cols-1 lg:grid-cols-12 rounded-2xl lg:rounded-3xl overflow-hidden bg-surface border border-line shadow-2xl">
-        {/* Left Editorial Visual Showcase (Desktop only) */}
-        <div className="hidden lg:flex lg:col-span-7 relative flex-col justify-between p-10 overflow-hidden bg-surface-2">
+      <div className="w-full max-w-md lg:max-w-4xl mx-auto grid grid-cols-1 lg:grid-cols-12 rounded-2xl lg:rounded-3xl overflow-hidden bg-surface border border-line shadow-2xl">
+        {/* Left Editorial Visual (Desktop only) */}
+        <div className="hidden lg:flex lg:col-span-6 relative flex-col justify-between p-9 overflow-hidden bg-surface-2 min-h-[520px]">
           <Image
             src="/img/contests/tennis_court.jpg"
-            alt="Opinion Net visual competition showcase"
+            alt="Opinion Net photography showcase"
             fill
             priority
-            sizes="640px"
+            sizes="560px"
             className="object-cover"
           />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#131110]/92 via-[#131110]/55 to-[#131110]/30" />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#131110]/90 via-[#131110]/35 to-[#131110]/25" />
 
           <div className="relative z-10">
             <Link
-              href="/"
-              className="inline-flex items-center gap-2 text-xs font-semibold text-ink/85 hover:text-ink transition-colors"
+              href={nextPath !== '/profile' ? nextPath : '/'}
+              className="inline-flex items-center gap-2 text-xs font-medium text-ink/85 hover:text-ink transition-colors"
             >
               <ArrowLeft size={15} />
-              <span>Back to Contests</span>
+              <span>Back</span>
             </Link>
           </div>
 
-          <div className="relative z-10 space-y-5">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-accent">
-                Opinion Net
-              </p>
-              <h2 className="font-display text-3xl xl:text-4xl font-bold text-ink leading-tight mt-2">
-                Where visual craft meets fair community judgement.
-              </h2>
-            </div>
-
-            <div className="grid grid-cols-3 gap-4 pt-3 border-t border-white/15">
-              <div>
-                <Swords size={16} className="text-accent mb-1.5" />
-                <p className="text-xs font-semibold text-ink">1v1 Battles</p>
-                <p className="text-[11px] text-ink/70 mt-0.5">Instant head-to-head voting</p>
-              </div>
-              <div>
-                <Trophy size={16} className="text-accent mb-1.5" />
-                <p className="text-xs font-semibold text-ink">Prize Pools</p>
-                <p className="text-[11px] text-ink/70 mt-0.5">Verified creator awards</p>
-              </div>
-              <div>
-                <Award size={16} className="text-accent mb-1.5" />
-                <p className="text-xs font-semibold text-ink">Trust Index</p>
-                <p className="text-[11px] text-ink/70 mt-0.5">Reputation-weighted votes</p>
-              </div>
-            </div>
+          <div className="relative z-10 space-y-2 max-w-xs">
+            <p className="text-xs font-medium text-accent">Opinion Net</p>
+            <h2 className="font-display text-3xl font-bold text-ink leading-snug text-balance">
+              Visual craft, judged fairly.
+            </h2>
           </div>
         </div>
 
         {/* Right Sign-In Column */}
-        <div className="lg:col-span-5 p-6 sm:p-8 lg:p-10 flex flex-col justify-center">
+        <div className="lg:col-span-6 p-6 sm:p-8 lg:p-10 flex flex-col justify-center">
           <Link
-            href="/"
-            className="lg:hidden inline-flex items-center gap-1.5 text-xs font-medium text-muted hover:text-ink mb-6 transition-colors"
+            href={nextPath !== '/profile' ? nextPath : '/'}
+            className="lg:hidden inline-flex items-center gap-1.5 text-xs font-medium text-muted hover:text-ink mb-6 transition-colors min-h-[40px] self-start"
           >
             <ArrowLeft size={15} />
-            <span>Back to Contests</span>
+            <span>Back</span>
           </Link>
 
           <div className="space-y-2 mb-7">
@@ -103,25 +132,39 @@ export default function AuthPage() {
               Opinion Net
             </p>
             <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-ink">
-              Sign in to participate
+              {pendingVote ? 'Count your vote' : 'Sign in'}
             </h1>
             <p className="text-sm text-muted leading-relaxed">
-              Use your Google account to vote in battles, submit contest entries, and build your Trust Index.
+              {pendingVote
+                ? 'Sign in once and we will record your selection automatically.'
+                : 'Vote in battles, submit entries, and track your profile.'}
             </p>
           </div>
 
+          {pendingVote && (
+            <div className="mb-5 px-3.5 py-3 rounded-xl bg-accent/10 border border-accent/30 text-xs text-ink flex items-center gap-2.5">
+              <Check size={15} className="text-accent shrink-0" />
+              <span className="truncate">
+                Selected:{' '}
+                <strong className="text-accent-soft font-semibold">
+                  {pendingVote.label || 'Entry'}
+                </strong>
+              </span>
+            </div>
+          )}
+
           {error && (
-            <div className="mb-5 p-3.5 rounded-xl bg-bg border border-danger/40 text-xs text-danger text-center animate-fade-in font-medium">
+            <div className="mb-5 px-3.5 py-3 rounded-xl bg-bg border border-danger/40 text-xs text-danger leading-relaxed animate-fade-in font-medium">
               {error}
             </div>
           )}
 
-          <div className="space-y-4">
+          <div className="space-y-5">
             <button
               type="button"
               onClick={handleGoogleSignIn}
-              disabled={isLoading}
-              className="w-full py-3.5 px-5 rounded-xl bg-accent-solid hover:bg-accent-hover disabled:opacity-50 text-white font-semibold text-sm shadow-md transition-all active:scale-[0.99] flex items-center justify-center gap-2.5 cursor-pointer"
+              disabled={isLoading || activeDevPersona !== null}
+              className="w-full h-12 px-5 rounded-xl bg-accent-solid hover:bg-accent-hover disabled:opacity-50 text-white font-semibold text-sm shadow-md transition-all active:scale-[0.99] flex items-center justify-center gap-2.5 cursor-pointer whitespace-nowrap"
             >
               <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                 <path
@@ -132,13 +175,45 @@ export default function AuthPage() {
               <span>{isLoading ? 'Connecting...' : 'Continue with Google'}</span>
             </button>
 
-            <div className="flex items-center justify-center gap-1.5 text-xs text-faint pt-2">
-              <ShieldCheck size={14} className="text-accent shrink-0" />
-              <span>Secured by Firebase Authentication</span>
-            </div>
+            {devAuthEnabled && devPersonas.length > 0 && (
+              <div className="pt-5 border-t border-line space-y-2.5">
+                <p className="text-xs font-medium text-faint">Preview accounts</p>
+                <div className="divide-y divide-line rounded-xl border border-line bg-bg/60 overflow-hidden">
+                  {devPersonas.map((p) => {
+                    const busy = activeDevPersona === p.key;
+                    return (
+                      <button
+                        key={p.key}
+                        type="button"
+                        onClick={() => handleDevSignIn(p.key)}
+                        disabled={isLoading || activeDevPersona !== null}
+                        className="w-full min-h-[48px] px-3.5 py-2.5 hover:bg-surface-2/80 text-left transition-colors disabled:opacity-50 flex items-center justify-between gap-3 cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-ink truncate">{p.label}</p>
+                          <p className="text-[11px] text-muted truncate">{p.subtitle}</p>
+                        </div>
+                        <span className="inline-flex items-center gap-1 text-xs font-medium text-accent shrink-0 whitespace-nowrap">
+                          {busy ? 'Entering...' : 'Enter'}
+                          {!busy && <ChevronRight size={14} />}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>
     </div>
+  );
+}
+
+export default function AuthPage() {
+  return (
+    <Suspense fallback={<PageLoader fullScreen />}>
+      <AuthPageContent />
+    </Suspense>
   );
 }

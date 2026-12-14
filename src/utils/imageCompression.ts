@@ -1,13 +1,24 @@
-// Pure client-side image resize + compress with iterative quality fallback.
-// No external dependencies — uses Canvas + Blob APIs only.
+// Pure client-side image resize, crop & WebP compression with iterative quality fallback.
+// Zero external dependencies — uses Canvas + Blob APIs only.
 
 export interface CompressImageOptions {
-  maxWidth?: number;       // default: 1600
-  maxHeight?: number;      // default: 1600
-  maxSizeBytes?: number;   // default: 300 * 1024 (300 KB)
-  initialQuality?: number; // default: 0.85
-  minQuality?: number;     // default: 0.5
+  maxWidth?: number; // default: 1080
+  maxHeight?: number; // default: 1080
+  maxSizeBytes?: number; // default: 140 * 1024 (140 KB Free-Tier target)
+  initialQuality?: number; // default: 0.82
+  minQuality?: number; // default: 0.45
   mimeType?: 'image/webp' | 'image/jpeg'; // default: 'image/webp'
+}
+
+export interface CropAreaNormalized {
+  /** Normalized top-left X (0..1 of natural image width) */
+  x: number;
+  /** Normalized top-left Y (0..1 of natural image height) */
+  y: number;
+  /** Normalized width (0..1 of natural image width) */
+  width: number;
+  /** Normalized height (0..1 of natural image height) */
+  height: number;
 }
 
 export interface CompressImageResult {
@@ -20,16 +31,16 @@ export interface CompressImageResult {
 }
 
 const DEFAULTS = {
-  maxWidth: 1600,
-  maxHeight: 1600,
-  maxSizeBytes: 300 * 1024,
-  initialQuality: 0.85,
-  minQuality: 0.5,
+  maxWidth: 1080,
+  maxHeight: 1080,
+  maxSizeBytes: 140 * 1024,
+  initialQuality: 0.82,
+  minQuality: 0.45,
   mimeType: 'image/webp' as const,
 };
 
 /** Load a File/Blob into an HTMLImageElement via object URL. */
-function loadImage(file: Blob): Promise<HTMLImageElement> {
+export function loadImageElement(file: Blob): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
@@ -45,7 +56,6 @@ function loadImage(file: Blob): Promise<HTMLImageElement> {
   });
 }
 
-/** Compute target dimensions preserving aspect ratio, capped at max bounds. */
 function computeDimensions(
   width: number,
   height: number,
@@ -59,18 +69,35 @@ function computeDimensions(
   };
 }
 
-/** Draw the image scaled down using multi-step halving for better quality. */
-function drawScaled(
+function drawRegionScaled(
   img: HTMLImageElement,
+  sx: number,
+  sy: number,
+  sw: number,
+  sh: number,
   targetW: number,
   targetH: number,
   mimeType: string
 ): HTMLCanvasElement {
-  let currentW = img.naturalWidth;
-  let currentH = img.naturalHeight;
+  // First extract crop region onto a clean source canvas when cropping
   let source: CanvasImageSource = img;
+  let currentW = sw;
+  let currentH = sh;
 
-  // Progressive halving reduces aliasing vs. one-shot downscale.
+  if (sx !== 0 || sy !== 0 || sw !== img.naturalWidth || sh !== img.naturalHeight) {
+    const cropCanvas = document.createElement('canvas');
+    cropCanvas.width = sw;
+    cropCanvas.height = sh;
+    const cropCtx = cropCanvas.getContext('2d');
+    if (cropCtx) {
+      cropCtx.imageSmoothingEnabled = true;
+      cropCtx.imageSmoothingQuality = 'high';
+      cropCtx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+      source = cropCanvas;
+    }
+  }
+
+  // Progressive halving reduces aliasing vs one-shot downscale
   while (currentW / 2 >= targetW && currentH / 2 >= targetH) {
     const half = document.createElement('canvas');
     half.width = Math.round(currentW / 2);
@@ -91,9 +118,8 @@ function drawScaled(
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Canvas 2D context unavailable.');
 
-  // JPEG has no alpha — fill white to avoid black backgrounds.
   if (mimeType === 'image/jpeg') {
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = '#131110';
     ctx.fillRect(0, 0, targetW, targetH);
   }
   ctx.imageSmoothingEnabled = true;
@@ -112,21 +138,34 @@ function canvasToBlob(canvas: HTMLCanvasElement, type: string, quality: number):
   });
 }
 
+function detectSupportedMime(preferred: 'image/webp' | 'image/jpeg'): 'image/webp' | 'image/jpeg' {
+  if (preferred !== 'image/webp') return preferred;
+  const testCanvas = document.createElement('canvas');
+  testCanvas.width = 1;
+  testCanvas.height = 1;
+  return testCanvas.toDataURL('image/webp').startsWith('data:image/webp')
+    ? 'image/webp'
+    : 'image/jpeg';
+}
+
 function buildFileName(originalName: string, mimeType: string): string {
   const base = originalName.replace(/\.[^.]+$/, '') || 'image';
   const ext = mimeType === 'image/webp' ? 'webp' : 'jpg';
-  return base + '-compressed.' + ext;
+  return `${base}-opt.${ext}`;
 }
 
-export async function compressImageFile(
+/**
+ * Crops (optional) and compresses an image into a <=140 KB WebP file.
+ */
+export async function cropAndCompressImage(
   file: File,
+  crop?: CropAreaNormalized,
   options?: CompressImageOptions
 ): Promise<CompressImageResult> {
   const opts = { ...DEFAULTS, ...options };
   const originalSize = file.size;
 
-  // SSR / non-DOM environment guard: pass through untouched.
-  if (typeof document === 'undefined') {
+  if (typeof document === 'undefined' || !file.type.startsWith('image/')) {
     return {
       file,
       originalSize,
@@ -137,40 +176,28 @@ export async function compressImageFile(
     };
   }
 
-  // Non-image files pass through untouched.
-  if (!file.type.startsWith('image/')) {
-    return {
-      file,
-      originalSize,
-      compressedSize: originalSize,
-      width: 0,
-      height: 0,
-      wasCompressed: false,
-    };
-  }
-
-  // WebP encoding not supported by this browser -> fallback to JPEG.
-  let mimeType: 'image/webp' | 'image/jpeg' = opts.mimeType;
-  const testCanvas = document.createElement('canvas');
-  testCanvas.width = 1;
-  testCanvas.height = 1;
-  if (testCanvas.toDataURL('image/webp').indexOf('data:image/webp') !== 0) {
-    mimeType = 'image/jpeg';
-  }
+  const mimeType = detectSupportedMime(opts.mimeType);
 
   try {
-    const img = await loadImage(file);
-    const { width, height } = computeDimensions(
-      img.naturalWidth,
-      img.naturalHeight,
-      opts.maxWidth,
-      opts.maxHeight
-    );
+    const img = await loadImageElement(file);
+    const sx = crop ? Math.max(0, Math.round(crop.x * img.naturalWidth)) : 0;
+    const sy = crop ? Math.max(0, Math.round(crop.y * img.naturalHeight)) : 0;
+    const sw = crop
+      ? Math.max(1, Math.min(img.naturalWidth - sx, Math.round(crop.width * img.naturalWidth)))
+      : img.naturalWidth;
+    const sh = crop
+      ? Math.max(1, Math.min(img.naturalHeight - sy, Math.round(crop.height * img.naturalHeight)))
+      : img.naturalHeight;
 
-    const needsResize = width < img.naturalWidth || height < img.naturalHeight;
+    const { width, height } = computeDimensions(sw, sh, opts.maxWidth, opts.maxHeight);
+    const needsTransform =
+      Boolean(crop) ||
+      width < img.naturalWidth ||
+      height < img.naturalHeight ||
+      file.type !== mimeType ||
+      originalSize > opts.maxSizeBytes;
 
-    // Already within budget & dimensions? Return original untouched.
-    if (!needsResize && originalSize <= opts.maxSizeBytes) {
+    if (!needsTransform) {
       return {
         file,
         originalSize,
@@ -181,26 +208,22 @@ export async function compressImageFile(
       };
     }
 
-    const canvas = drawScaled(img, width, height, mimeType);
-
-    // Quality reduction between initialQuality and minQuality.
+    let finalW = width;
+    let finalH = height;
+    let canvas = drawRegionScaled(img, sx, sy, sw, sh, finalW, finalH, mimeType);
     let quality = opts.initialQuality;
     let blob = await canvasToBlob(canvas, mimeType, quality);
 
     while (blob.size > opts.maxSizeBytes && quality > opts.minQuality) {
-      quality = Math.max(opts.minQuality, Number((quality - 0.1).toFixed(2)));
+      quality = Math.max(opts.minQuality, Number((quality - 0.08).toFixed(2)));
       blob = await canvasToBlob(canvas, mimeType, quality);
     }
 
-    // Still over budget at minQuality -> progressively shrink dimensions.
-    let finalW = width;
-    let finalH = height;
-    let finalCanvas = canvas;
-    while (blob.size > opts.maxSizeBytes && finalW > 64 && finalH > 64) {
-      finalW = Math.max(1, Math.round(finalW * 0.8));
-      finalH = Math.max(1, Math.round(finalH * 0.8));
-      finalCanvas = drawScaled(img, finalW, finalH, mimeType);
-      blob = await canvasToBlob(finalCanvas, mimeType, opts.minQuality);
+    while (blob.size > opts.maxSizeBytes && finalW > 240 && finalH > 240) {
+      finalW = Math.max(240, Math.round(finalW * 0.85));
+      finalH = Math.max(240, Math.round(finalH * 0.85));
+      canvas = drawRegionScaled(img, sx, sy, sw, sh, finalW, finalH, mimeType);
+      blob = await canvasToBlob(canvas, mimeType, opts.minQuality);
     }
 
     const compressedFile = new File([blob], buildFileName(file.name, mimeType), {
@@ -217,7 +240,6 @@ export async function compressImageFile(
       wasCompressed: true,
     };
   } catch {
-    // Corrupt or unreadable image -> pass through original file untouched.
     return {
       file,
       originalSize,
@@ -227,4 +249,11 @@ export async function compressImageFile(
       wasCompressed: false,
     };
   }
+}
+
+export async function compressImageFile(
+  file: File,
+  options?: CompressImageOptions
+): Promise<CompressImageResult> {
+  return cropAndCompressImage(file, undefined, options);
 }

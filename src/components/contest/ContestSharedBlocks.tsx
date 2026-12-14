@@ -15,7 +15,6 @@ import {
   Check,
   X,
   MoreHorizontal,
-  Sparkles,
 } from 'lucide-react';
 import type { Contest, ContestSponsor, ContestStage, ContestRuleSection } from '@/services/contestService';
 import { resolveImageUrl, shouldBeUnoptimized } from '@/services/storageService';
@@ -389,14 +388,12 @@ export function ContestDetailActions({
 export function ContestTagsRow({ tags }: { tags: string[] }) {
   if (!tags || tags.length === 0) return null;
   return (
-    <div className="flex flex-wrap gap-1.5">
-      {tags.map((tag) => (
-        <span
-          key={tag}
-          className="px-2.5 py-1 rounded-md bg-bg/80 border border-line text-[11px] font-medium text-muted"
-        >
-          #{tag.replace(/^#/, '')}
-        </span>
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-faint">
+      {tags.map((tag, idx) => (
+        <React.Fragment key={tag}>
+          {idx > 0 && <span aria-hidden="true">·</span>}
+          <span className="text-muted">#{tag.replace(/^#/, '')}</span>
+        </React.Fragment>
       ))}
     </div>
   );
@@ -431,38 +428,40 @@ export function ContestTimelineBlock({
   const stages = showStages ? getContestStages(contest) : [];
 
   return (
-    <div className="space-y-3">
+    <div className="border-t border-line pt-4 space-y-4">
       {/* Participants + Registration/Contest Dates */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-        <div className="rounded-xl bg-bg/80 border border-line p-3.5 flex flex-col justify-between">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-muted flex items-center gap-1.5">
+            <span className="text-xs font-medium text-muted flex items-center gap-1.5">
               <Users size={13} className="text-accent" />
               Participants
             </span>
-            <span className="text-sm sm:text-base font-bold text-ink font-display tabular-nums">
+            <span className="text-sm font-semibold text-ink font-display tabular-nums">
               {entriesCount}
-              {maxCap ? <span className="text-muted font-sans font-medium text-xs"> / {maxCap}</span> : null}
+              {maxCap ? (
+                <span className="text-muted font-sans font-normal text-xs"> / {maxCap}</span>
+              ) : null}
             </span>
           </div>
           {maxCap ? (
-            <div className="w-full h-1.5 bg-surface-2 rounded-full overflow-hidden mt-2.5">
+            <div className="w-full h-1.5 bg-surface-2 rounded-full overflow-hidden">
               <div
                 className="h-full bg-accent rounded-full transition-all duration-500"
                 style={{ width: `${fillPct}%` }}
               />
             </div>
           ) : (
-            <p className="text-[11px] text-faint mt-2">Open capacity</p>
+            <p className="text-xs text-faint">Open capacity</p>
           )}
         </div>
 
-        <div className="rounded-xl bg-bg/80 border border-line p-3.5 flex flex-col justify-between">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-muted flex items-center gap-1.5">
+        <div className="space-y-1 sm:border-l sm:border-line sm:pl-4">
+          <span className="text-xs font-medium text-muted flex items-center gap-1.5">
             <Calendar size={13} className="text-accent" />
             {resolvedDateLabel}
           </span>
-          <p className="text-xs sm:text-[13px] font-semibold text-ink mt-1.5 tabular-nums">
+          <p className="text-xs sm:text-[13px] font-medium text-ink tabular-nums">
             {dateRangeText}
           </p>
         </div>
@@ -470,10 +469,8 @@ export function ContestTimelineBlock({
 
       {/* 3-Stage Competition Schedule */}
       {showStages && stages.length > 0 && (
-        <div className="rounded-xl bg-bg/80 border border-line p-3.5 space-y-2.5">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-            Competition stages
-          </div>
+        <div className="border-t border-line pt-4 space-y-2.5">
+          <div className="text-xs font-medium text-muted">Stages</div>
           <div className="space-y-2">
             {stages.map((stage, idx) => {
               const isActive = stage.status === 'active';
@@ -499,15 +496,15 @@ export function ContestTimelineBlock({
                           ? 'text-ink font-semibold'
                           : isDone
                           ? 'text-muted'
-                          : 'text-ink/80'
+                          : 'text-ink/85'
                       }`}
                     >
                       {stage.name}
                     </span>
                   </div>
                   <span
-                    className={`shrink-0 tabular-nums text-[11px] ${
-                      isActive ? 'text-accent font-semibold' : 'text-faint'
+                    className={`shrink-0 tabular-nums text-xs ${
+                      isActive ? 'text-accent font-medium' : 'text-faint'
                     }`}
                   >
                     {stage.dateRange}
@@ -533,12 +530,9 @@ export function ContestSponsorsBlock({
   if (!sponsors || sponsors.length === 0) return null;
 
   return (
-    <div className="rounded-xl bg-bg/80 border border-line p-3.5 sm:p-4 space-y-3">
-      <div className="flex items-center justify-between">
-        <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-accent flex items-center gap-1.5">
-          <Sparkles size={12} />
-          {sponsors.length > 1 ? 'Official sponsors' : 'Official sponsor'}
-        </span>
+    <div className="border-t border-line pt-4 space-y-3">
+      <div className="text-xs font-medium text-muted">
+        {sponsors.length > 1 ? 'Official sponsors' : 'Official sponsor'}
       </div>
 
       <div className="space-y-3 divide-y divide-line/70">
@@ -546,7 +540,7 @@ export function ContestSponsorsBlock({
           <div key={`${sponsor.name}-${idx}`} className={idx > 0 ? 'pt-3 space-y-2' : 'space-y-2'}>
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
-                <h3 className="text-sm font-bold text-ink font-display leading-snug">
+                <h3 className="text-sm font-semibold text-ink font-display leading-snug">
                   {sponsor.name}
                 </h3>
                 {sponsor.tagline && !compact && (
@@ -559,7 +553,7 @@ export function ContestSponsorsBlock({
                   href={sponsor.website}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-surface hover:bg-surface-2 border border-line hover:border-accent/50 text-[11px] font-semibold text-ink transition-colors"
+                  className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-surface-2/80 hover:bg-surface-2 border border-line hover:border-line-strong text-xs font-medium text-ink transition-colors whitespace-nowrap"
                 >
                   <Globe size={12} className="text-accent" />
                   <span>Website</span>
@@ -576,7 +570,7 @@ export function ContestSponsorsBlock({
                     href={prod.url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-surface/80 hover:bg-surface-2 border border-line/80 hover:border-accent/45 text-[11px] font-medium text-ink/90 transition-colors"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-surface-2/70 hover:bg-surface-2 border border-line hover:border-line-strong text-xs font-medium text-ink/90 transition-colors"
                   >
                     <ShoppingBag size={11} className="text-accent shrink-0" />
                     <span>{prod.label}</span>

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { Bookmark, AlertCircle, Check } from 'lucide-react';
@@ -14,6 +14,8 @@ import {
 import type { Participant } from '@/services/participantService';
 import { resolveImageUrl } from '@/services/storageService';
 import { LazyImage } from '@/components/common/LazyImage';
+import { LoadingSpinner } from '@/components/common/LoadingSpinner';
+import { useCohesiveImageGroup } from '@/hooks/useCohesiveImageGroup';
 import { PageHeader } from '@/components/layout/PageHeader';
 import type { MainTab } from '@/components/layout/AppHeader';
 import type { ContestParticipantModalProps } from '@/components/contest/ContestParticipantModal';
@@ -152,23 +154,40 @@ export function ContestPage({
     registerDisabledReason = 'Registration deadline has passed';
   }
 
-  const participantEntries = participants
-    .map((p, idx) => {
-      const rawPhoto = p.submission_data?.photos?.[0];
-      const photo = rawPhoto ? resolveImageUrl(rawPhoto, 'submissions') : null;
-      return {
-        raw: p,
-        id: p.id,
-        rank: idx + 1,
-        name:
-          p.submission_data?.name ||
-          p.profiles?.display_name ||
-          p.profiles?.username ||
-          `Entry #${idx + 1}`,
-        photo,
-      };
-    })
-    .filter((entry) => Boolean(entry.photo));
+  const participantEntries = useMemo(
+    () =>
+      participants
+        .map((p, idx) => {
+          const rawPhoto = p.submission_data?.photos?.[0];
+          const photo = rawPhoto ? resolveImageUrl(rawPhoto, 'submissions') : null;
+          return {
+            raw: p,
+            id: p.id,
+            rank: idx + 1,
+            name:
+              p.submission_data?.name ||
+              p.profiles?.display_name ||
+              p.profiles?.username ||
+              `Entry #${idx + 1}`,
+            photo,
+          };
+        })
+        .filter((entry) => Boolean(entry.photo)),
+    [participants]
+  );
+
+  const previewEntries = useMemo(
+    () => participantEntries.slice(0, 8),
+    [participantEntries]
+  );
+  const previewPhotoUrls = useMemo(
+    () => previewEntries.map((entry) => entry.photo),
+    [previewEntries]
+  );
+  const { ready: entriesReady } = useCohesiveImageGroup(previewPhotoUrls, {
+    enabled: previewPhotoUrls.length > 0,
+    timeoutMs: 1350,
+  });
 
   const openParticipantModal = (entry: (typeof participantEntries)[number]) => {
     const p = entry.raw;
@@ -235,19 +254,20 @@ export function ContestPage({
           </Link>
         )}
 
-        <button
-          type="button"
-          onClick={handleToggleSave}
-          aria-label={isSaved ? 'Remove from saved' : 'Save contest'}
-          className={`h-12 px-4 rounded-xl border text-sm font-semibold transition-colors flex items-center justify-center gap-2 shrink-0 cursor-pointer ${
-            isSaved
-              ? 'bg-accent/15 border-accent/50 text-accent-soft'
-              : 'bg-surface hover:bg-surface-2 border-line text-ink'
-          }`}
-        >
-          <Bookmark size={16} strokeWidth={2.1} className={isSaved ? 'fill-accent text-accent' : ''} />
-          {!compactMobile && <span>{isSaved ? 'Saved' : 'Save'}</span>}
-        </button>
+        {compactMobile && (
+          <button
+            type="button"
+            onClick={handleToggleSave}
+            aria-label={isSaved ? 'Remove from saved' : 'Save contest'}
+            className={`h-12 w-12 rounded-xl border text-sm font-semibold transition-colors flex items-center justify-center shrink-0 cursor-pointer ${
+              isSaved
+                ? 'bg-accent/15 border-accent/50 text-accent-soft'
+                : 'bg-surface hover:bg-surface-2 border-line text-ink'
+            }`}
+          >
+            <Bookmark size={16} strokeWidth={2.1} className={isSaved ? 'fill-accent text-accent' : ''} />
+          </button>
+        )}
       </div>
     </div>
   );
@@ -264,32 +284,47 @@ export function ContestPage({
           <div className="lg:col-span-6 space-y-6">
             <ContestMediaGallery photos={galleryPhotos} title={contest.title} />
 
-            {participantEntries.length > 0 && (
+            {previewEntries.length > 0 && (
               <section className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-xs font-semibold uppercase tracking-[0.12em] text-muted">
-                    Registered Entries ({entriesCount})
+                <div className="flex items-baseline justify-between border-b border-line pb-2.5">
+                  <h2 className="text-base sm:text-lg font-bold text-ink font-display">
+                    Registered entries
                   </h2>
+                  <span className="text-xs text-muted font-medium tabular-nums">
+                    {entriesCount}
+                  </span>
                 </div>
-                <div className="grid grid-cols-4 card-gap">
-                  {participantEntries.slice(0, 8).map((entry, idx) => (
-                    <button
-                      key={entry.id}
-                      type="button"
-                      onClick={() => openParticipantModal(entry)}
-                      className="relative aspect-square rounded-xl overflow-hidden border border-line hover:border-accent/60 bg-surface group cursor-pointer transition-colors"
-                      title={entry.name}
-                    >
-                      <LazyImage
-                        src={entry.photo!}
-                        alt={entry.name}
-                        fill
-                        priority={idx < 4}
-                        sizes="160px"
-                        className="object-cover group-hover:scale-105 transition-transform duration-300"
-                      />
-                    </button>
-                  ))}
+                <div className="relative">
+                  {!entriesReady && (
+                    <div className="absolute inset-0 z-20 flex items-center justify-center pointer-events-none">
+                      <LoadingSpinner size="sm" />
+                    </div>
+                  )}
+                  <div
+                    className={`grid grid-cols-4 card-gap transition-opacity duration-300 ease-out ${
+                      entriesReady ? 'opacity-100' : 'opacity-0'
+                    }`}
+                  >
+                    {previewEntries.map((entry, idx) => (
+                      <button
+                        key={entry.id}
+                        type="button"
+                        onClick={() => openParticipantModal(entry)}
+                        className="relative aspect-square rounded-xl overflow-hidden border border-line hover:border-accent/60 bg-surface group cursor-pointer transition-colors"
+                        title={entry.name}
+                      >
+                        <LazyImage
+                          src={entry.photo!}
+                          alt={entry.name}
+                          fill
+                          priority={idx < 4}
+                          revealReady={entriesReady}
+                          sizes="160px"
+                          className="object-cover group-hover:scale-105 transition-transform duration-300"
+                        />
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </section>
             )}
@@ -299,7 +334,7 @@ export function ContestPage({
           <div className="lg:col-span-6 lg-sticky rounded-2xl bg-surface border border-line p-4 sm:p-6 lg:p-7 space-y-5">
             {/* Eyebrow + Save/Share Controls */}
             <div className="flex items-start justify-between gap-3">
-              <p className="text-[11px] sm:text-xs font-semibold uppercase tracking-[0.14em] text-accent pt-1">
+              <p className="text-xs font-medium text-accent pt-1.5">
                 Registration open · {contest.categories?.name || 'Featured Contest'}
               </p>
               <ContestDetailActions
@@ -330,19 +365,12 @@ export function ContestPage({
             <ContestSponsorsBlock sponsors={contest.sponsors} />
 
             {/* Rules Summary + Detailed Rules Link */}
-            <div className="space-y-2.5 pt-1">
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-                Rules
-              </div>
+            <div className="border-t border-line pt-4 space-y-2.5">
+              <div className="text-xs font-medium text-muted">Rules</div>
               <div className="space-y-2">
                 {quickRules.map((rule, idx) => (
                   <div key={idx} className="flex items-start gap-2.5 text-xs sm:text-[13px] text-ink/90">
-                    <span
-                      aria-hidden="true"
-                      className="w-5 h-5 rounded-full bg-accent/15 border border-accent/35 text-accent font-bold text-[11px] flex items-center justify-center shrink-0 mt-0.5 tabular-nums"
-                    >
-                      {idx + 1}
-                    </span>
+                    <Check size={14} className="text-accent shrink-0 mt-0.5" strokeWidth={2.3} />
                     <span className="leading-snug">{rule}</span>
                   </div>
                 ))}

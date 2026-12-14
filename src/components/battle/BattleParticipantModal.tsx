@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import Image from 'next/image';
+import Link from 'next/link';
 import {
   X,
   Check,
@@ -367,7 +368,13 @@ export function BattleParticipantModal({
                   {title}
                 </h2>
                 {author && (
-                  <p className="text-xs text-muted truncate mt-0.5">{author}</p>
+                  <Link
+                    href={`/u/${encodeURIComponent(author.replace(/^@/, ''))}`}
+                    onClick={onClose}
+                    className="inline-block text-xs text-muted hover:text-accent transition-colors truncate mt-0.5 max-w-full"
+                  >
+                    {author}
+                  </Link>
                 )}
               </div>
             </div>

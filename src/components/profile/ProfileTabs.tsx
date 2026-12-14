@@ -5,13 +5,25 @@ import Link from 'next/link';
 import { FileText, Vote, Bookmark, ArrowRight } from 'lucide-react';
 import { LazyImage } from '@/components/common/LazyImage';
 import { PrivacyDemographicsPanel } from './PrivacyDemographicsPanel';
+import { NotificationList } from '@/components/notifications/NotificationList';
+import type { SystemNotification } from '@/services/notificationService';
 
 export interface ApplicationItem {
   id: string;
   contestId: string;
   contestTitle: string;
   rankText?: string;
-  status: 'voting' | 'completed' | 'approved' | 'pending' | 'rejected' | string;
+  status:
+    | 'voting'
+    | 'completed'
+    | 'approved'
+    | 'pending'
+    | 'rejected'
+    | 'waitlisted'
+    | 'eliminated'
+    | 'winner'
+    | string;
+  adminNote?: string | null;
   photoUrl?: string | null;
   placeholderColor?: string;
 }
@@ -34,7 +46,12 @@ export interface SubscriptionItem {
   photoUrl?: string | null;
 }
 
-export type ProfileTabKey = 'applications' | 'votes' | 'subscriptions' | 'privacy';
+export type ProfileTabKey =
+  | 'applications'
+  | 'votes'
+  | 'subscriptions'
+  | 'notifications'
+  | 'privacy';
 
 export interface ProfileTabsProps {
   activeTab: ProfileTabKey;
@@ -42,6 +59,10 @@ export interface ProfileTabsProps {
   applications: ApplicationItem[];
   votes: VoteItem[];
   subscriptions: SubscriptionItem[];
+  notifications?: SystemNotification[];
+  unreadNotificationsCount?: number;
+  onMarkNotificationRead?: (id: string) => void;
+  onMarkAllNotificationsRead?: () => void;
   userId?: string;
 }
 
@@ -51,6 +72,10 @@ export function ProfileTabs({
   applications,
   votes,
   subscriptions,
+  notifications = [],
+  unreadNotificationsCount = 0,
+  onMarkNotificationRead,
+  onMarkAllNotificationsRead,
   userId,
 }: ProfileTabsProps) {
   const renderStatusLabel = (status: string) => {
@@ -79,6 +104,30 @@ export function ProfileTabs({
         return (
           <span className="shrink-0 text-xs font-semibold text-side-b whitespace-nowrap">
             Registration
+          </span>
+        );
+      case 'waitlisted':
+        return (
+          <span className="shrink-0 text-xs font-semibold text-side-b whitespace-nowrap">
+            Waitlist
+          </span>
+        );
+      case 'rejected':
+        return (
+          <span className="shrink-0 text-xs font-semibold text-danger whitespace-nowrap">
+            Removed
+          </span>
+        );
+      case 'eliminated':
+        return (
+          <span className="shrink-0 text-xs font-medium text-muted whitespace-nowrap">
+            Eliminated
+          </span>
+        );
+      case 'pending':
+        return (
+          <span className="shrink-0 text-xs font-medium text-muted whitespace-nowrap">
+            Under review
           </span>
         );
       default:
@@ -142,6 +191,29 @@ export function ProfileTabs({
         <button
           type="button"
           role="tab"
+          aria-selected={activeTab === 'notifications'}
+          onClick={() => onTabChange('notifications')}
+          className={`shrink-0 px-3.5 sm:px-5 lg:px-6 text-center py-3 font-semibold text-sm sm:text-[15px] transition-colors border-b-2 cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
+            activeTab === 'notifications'
+              ? 'border-accent text-ink'
+              : 'border-transparent text-muted hover:text-ink'
+          }`}
+        >
+          <span>Inbox</span>
+          {unreadNotificationsCount > 0 ? (
+            <span className="text-xs font-bold text-accent tabular-nums">
+              ({unreadNotificationsCount})
+            </span>
+          ) : notifications.length > 0 ? (
+            <span className="text-xs text-muted tabular-nums">
+              ({notifications.length})
+            </span>
+          ) : null}
+        </button>
+
+        <button
+          type="button"
+          role="tab"
           aria-selected={activeTab === 'privacy'}
           onClick={() => onTabChange('privacy')}
           className={`shrink-0 px-3.5 sm:px-5 lg:px-6 text-center py-3 font-semibold text-sm sm:text-[15px] transition-colors border-b-2 cursor-pointer whitespace-nowrap ${
@@ -198,6 +270,16 @@ export function ProfileTabs({
                     {item.rankText && (
                       <p className="text-xs text-muted truncate mt-0.5">{item.rankText}</p>
                     )}
+                    {item.adminNote &&
+                      (item.status === 'rejected' || item.status === 'waitlisted') && (
+                        <p
+                          className={`text-[11px] line-clamp-2 mt-1 leading-snug ${
+                            item.status === 'rejected' ? 'text-danger/90' : 'text-side-b'
+                          }`}
+                        >
+                          {item.adminNote}
+                        </p>
+                      )}
                   </div>
 
                   {renderStatusLabel(item.status)}
@@ -301,6 +383,15 @@ export function ProfileTabs({
               ))}
             </div>
           ))}
+
+        {activeTab === 'notifications' && (
+          <NotificationList
+            notifications={notifications}
+            unreadCount={unreadNotificationsCount}
+            onMarkRead={onMarkNotificationRead}
+            onMarkAllRead={onMarkAllNotificationsRead}
+          />
+        )}
 
         {activeTab === 'privacy' && userId && (
           <PrivacyDemographicsPanel userId={userId} />

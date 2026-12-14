@@ -1,4 +1,12 @@
-import { compressImageFile } from '@/utils/imageCompression';
+import { apiFetch } from '@/lib/apiClient';
+import {
+  compressImageFile,
+  cropAndCompressImage,
+  type CompressImageOptions,
+  type CropAreaNormalized,
+} from '@/utils/imageCompression';
+
+export const MAX_PHOTOS_PER_ENTRY = 4;
 
 function fileToDataUrl(file: File | Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -15,66 +23,114 @@ function fileToDataUrl(file: File | Blob): Promise<string> {
   });
 }
 
-/**
- * Compresses a user's avatar to a compact data URL stored directly in Firestore
- * (100% compatible with Firebase free Spark tier without paid Storage buckets).
- */
-export async function uploadAvatar(
-  _userId: string,
-  file: File
-): Promise<{ path: string | null; error: string | null }> {
-  try {
-    const { file: optimizedFile } = await compressImageFile(file, {
-      maxWidth: 400,
-      maxHeight: 400,
-      maxSizeBytes: 120 * 1024,
-    });
-    const dataUrl = await fileToDataUrl(optimizedFile);
-    return { path: dataUrl, error: null };
-  } catch (err: any) {
-    return { path: null, error: err?.message || 'An error occurred preparing avatar' };
-  }
+export interface UploadedMediaResult {
+  path: string | null;
+  byteSize?: number;
+  width?: number;
+  height?: number;
+  error: string | null;
 }
 
 /**
- * Compresses a participant submission photo to a compact data URL for Firestore.
+ * Compresses an image to WebP <= 140 KB and stores it in PostgreSQL media_assets
+ * via POST /api/media, returning a lightweight cacheable URL (/api/media/<id>).
  */
+async function compressAndStoreMedia(
+  file: File,
+  options: CompressImageOptions,
+  crop?: CropAreaNormalized
+): Promise<UploadedMediaResult> {
+  try {
+    const result = crop
+      ? await cropAndCompressImage(file, crop, options)
+      : await compressImageFile(file, options);
+
+    const dataUrl = await fileToDataUrl(result.file);
+    const res = await apiFetch<{
+      id: string;
+      url: string;
+      byteSize: number;
+      width: number;
+      height: number;
+    }>('/api/media', {
+      method: 'POST',
+      body: {
+        dataUrl,
+        width: result.width,
+        height: result.height,
+      },
+      requireAuth: true,
+    });
+
+    if (res.error || !res.data?.url) {
+      return {
+        path: null,
+        error: res.error || 'Could not upload photo. Please sign in and try again.',
+      };
+    }
+
+    return {
+      path: res.data.url,
+      byteSize: res.data.byteSize,
+      width: res.data.width,
+      height: res.data.height,
+      error: null,
+    };
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'An error occurred preparing photo';
+    return { path: null, error: message };
+  }
+}
+
+export async function uploadAvatar(
+  _userId: string,
+  file: File,
+  crop?: CropAreaNormalized
+): Promise<UploadedMediaResult> {
+  return compressAndStoreMedia(
+    file,
+    { maxWidth: 400, maxHeight: 400, maxSizeBytes: 80 * 1024, mimeType: 'image/webp' },
+    crop
+  );
+}
+
 export async function uploadSubmissionPhoto(
   _contestId: string,
   _participantId: string,
   _index: number,
-  file: File
-): Promise<{ path: string | null; error: string | null }> {
-  try {
-    const { file: optimizedFile } = await compressImageFile(file, {
-      maxWidth: 1200,
-      maxHeight: 1200,
-      maxSizeBytes: 240 * 1024,
-    });
-    const dataUrl = await fileToDataUrl(optimizedFile);
-    return { path: dataUrl, error: null };
-  } catch (err: any) {
-    return { path: null, error: err?.message || 'An error occurred preparing photo' };
-  }
+  file: File,
+  crop?: CropAreaNormalized
+): Promise<UploadedMediaResult> {
+  return compressAndStoreMedia(
+    file,
+    { maxWidth: 1080, maxHeight: 1080, maxSizeBytes: 140 * 1024, mimeType: 'image/webp' },
+    crop
+  );
 }
 
-/**
- * Compresses a contest cover image to a compact data URL for Firestore.
- */
 export async function uploadContestCover(
   _contestId: string,
-  file: File
-): Promise<{ path: string | null; error: string | null }> {
+  file: File,
+  crop?: CropAreaNormalized
+): Promise<UploadedMediaResult> {
+  return compressAndStoreMedia(
+    file,
+    { maxWidth: 1080, maxHeight: 1080, maxSizeBytes: 140 * 1024, mimeType: 'image/webp' },
+    crop
+  );
+}
+
+export function isSafeMediaUrl(url?: string | null): boolean {
+  if (!url || typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('/')) return !trimmed.startsWith('//');
+  if (trimmed.startsWith('data:image/')) return true;
   try {
-    const { file: optimizedFile } = await compressImageFile(file, {
-      maxWidth: 1200,
-      maxHeight: 1200,
-      maxSizeBytes: 240 * 1024,
-    });
-    const dataUrl = await fileToDataUrl(optimizedFile);
-    return { path: dataUrl, error: null };
-  } catch (err: any) {
-    return { path: null, error: err?.message || 'An error occurred preparing cover image' };
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
   }
 }
 
@@ -89,41 +145,26 @@ export function getPublicUrl(
   }
 ): string {
   if (!path) return '';
-  if (
-    path.startsWith('http://') ||
-    path.startsWith('https://') ||
-    path.startsWith('data:') ||
-    path.startsWith('/')
-  ) {
-    return path;
+  if (isSafeMediaUrl(path)) {
+    return path.trim();
   }
   return '';
 }
 
 export function resolveImageUrl(
   path?: string | null,
-  bucket: 'avatars' | 'submissions' | 'contests' = 'avatars',
+  _bucket: 'avatars' | 'submissions' | 'contests' = 'avatars',
   fallback: string = ''
 ): string {
   if (!path || typeof path !== 'string') return fallback;
   const trimmed = path.trim();
   if (!trimmed) return fallback;
 
-  if (
-    trimmed.startsWith('http://') ||
-    trimmed.startsWith('https://') ||
-    trimmed.startsWith('data:') ||
-    trimmed.startsWith('/')
-  ) {
+  if (isSafeMediaUrl(trimmed)) {
     return trimmed;
   }
 
-  return (
-    fallback ||
-    (bucket === 'avatars'
-      ? 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&h=200&fit=crop&crop=faces'
-      : 'https://images.unsplash.com/photo-1514565131-fce0801e5785?w=800')
-  );
+  return fallback || '/img/contests/tennis_court.jpg';
 }
 
 const OPTIMIZED_HOST_SUFFIXES = [
@@ -145,7 +186,8 @@ const OPTIMIZED_HOST_SUFFIXES = [
 
 export function shouldBeUnoptimized(src?: string | null): boolean {
   if (!src || typeof src !== 'string') return false;
-  if (src.startsWith('/') || src.startsWith('data:')) return false;
+  if (src.startsWith('/api/media/') || src.startsWith('data:')) return true;
+  if (src.startsWith('/')) return false;
   try {
     const url = new URL(src);
     const host = url.hostname.toLowerCase();

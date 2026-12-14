@@ -30,6 +30,9 @@ import { resolveImageUrl, shouldBeUnoptimized } from '@/services/storageService'
 import { HAPTIC, haptic } from '@/perf/haptics';
 import { LoadingSpinner } from '@/components/common/LoadingSpinner';
 import { useCohesiveImageGroup } from '@/hooks/useCohesiveImageGroup';
+import { useAuth } from '@/hooks/useAuth';
+import { savePendingVote, consumePendingVote } from '@/lib/pendingVote';
+import { ShareContestModal } from '@/components/contest/ShareContestModal';
 
 export interface BattleDetailsViewProps {
   battleId: string;
@@ -95,6 +98,7 @@ export function BattleDetailsView({
   backHref = '/',
 }: BattleDetailsViewProps) {
   const router = useRouter();
+  const { isAuthenticated } = useAuth();
 
   const cachedInitial = useMemo(() => getCachedBattle(battleId), [battleId]);
   const [battle, setBattle] = useState<BattleContest | null>(() => cachedInitial);
@@ -106,11 +110,12 @@ export function BattleDetailsView({
   const [isSaved, setIsSaved] = useState(false);
   const [savingToggle, setSavingToggle] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [isShareOpen, setIsShareOpen] = useState(false);
   const [participantModal, setParticipantModal] = useState<BattleParticipantModalProps | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 2400);
+    setTimeout(() => setToastMessage(null), 2600);
   }, []);
 
   useEffect(() => {
@@ -173,11 +178,44 @@ export function BattleDetailsView({
     [battle]
   );
 
+  // Auto-commit pending guest vote on authenticated return
+  useEffect(() => {
+    if (!isAuthenticated || !battleId) return;
+    const pending = consumePendingVote();
+    if (!pending || pending.contestId !== battleId) return;
+
+    (async () => {
+      setSelectedCompetitorId(pending.participantId);
+      const res = await castVote(battleId, pending.participantId);
+      if (res.success) {
+        showToast(
+          pending.label ? `Your vote for ${pending.label} was counted.` : 'Your vote was counted.'
+        );
+        const updated = await getBattle(battleId, { forceRefresh: true });
+        if (updated) setBattle(updated);
+      }
+    })();
+  }, [isAuthenticated, battleId, showToast]);
+
   const handleVote = useCallback(
     async (competitorId: string) => {
       if (!battle) return;
       const targetComp = battle.competitors.find((c) => c.id === competitorId);
       if (!targetComp) return;
+
+      if (!isAuthenticated) {
+        const returnPath = `/contest/${battle.id}`;
+        savePendingVote({
+          contestId: battle.id,
+          stageId: battle.id,
+          groupId: battle.id,
+          participantId: competitorId,
+          label: targetComp.name,
+          returnPath,
+        });
+        router.push(`/auth?next=${encodeURIComponent(returnPath)}`);
+        return;
+      }
 
       const isCancelling = selectedCompetitorId === competitorId;
       haptic(isCancelling ? HAPTIC.unvote : HAPTIC.vote);
@@ -186,7 +224,7 @@ export function BattleDetailsView({
       if (isCancelling) {
         setSelectedCompetitorId(null);
         showToast('Vote removed');
-        cancelBattleVote(battle.id);
+        await cancelBattleVote(battle.id);
       } else {
         setSelectedCompetitorId(competitorId);
         showToast(`Voted for ${targetComp.name}`);
@@ -196,7 +234,7 @@ export function BattleDetailsView({
       const updated = await getBattle(battle.id, { forceRefresh: true });
       if (updated) setBattle(updated);
     },
-    [battle, selectedCompetitorId, showToast]
+    [battle, isAuthenticated, router, selectedCompetitorId, showToast]
   );
 
   const handleToggleSave = useCallback(async () => {
@@ -222,20 +260,8 @@ export function BattleDetailsView({
   }, [battleId, isSaved, savingToggle, showToast]);
 
   const handleShare = useCallback(() => {
-    const url = typeof window !== 'undefined' ? `${window.location.origin}/contest/${battleId}` : '';
-    if (navigator.share) {
-      navigator
-        .share({
-          title: battle?.title || 'Opinion Net Battle',
-          text: `Vote in this 1v1 duel: ${comp1?.name} vs ${comp2?.name}`,
-          url,
-        })
-        .catch(() => {});
-    } else if (navigator.clipboard) {
-      navigator.clipboard.writeText(url);
-      showToast('Battle link copied');
-    }
-  }, [battleId, battle?.title, comp1?.name, comp2?.name, showToast]);
+    setIsShareOpen(true);
+  }, []);
 
   const openContenderModal = useCallback(
     (comp: BattleCompetitor, opponent: BattleCompetitor, corner: 'red' | 'blue') => {
@@ -363,7 +389,7 @@ export function BattleDetailsView({
           {/* ── MOBILE / TABLET PORTRAIT HEADER (<lg only): Title Left + Save/Share Right ── */}
           <div className="lg:hidden flex items-start justify-between gap-3">
             <div className="min-w-0 space-y-1">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-accent">
+              <p className="text-xs font-medium text-accent">
                 {battle.category || 'Opinion Arena'}
               </p>
               <h1 className="font-display text-xl sm:text-2xl font-bold text-ink tracking-tight leading-snug">
@@ -472,9 +498,9 @@ export function BattleDetailsView({
                     >
                       {comp1Percent}%
                     </span>
-                    {hasVoted && (
-                      <span className="block text-[10px] md:text-[11px] font-semibold text-ink/70 tracking-wide mt-0.5 [text-shadow:0_1px_6px_rgba(0,0,0,0.9)]">
-                        {isSelected1 ? 'Your pick' : 'Standing'}
+                    {isSelected1 && (
+                      <span className="block text-[11px] font-semibold text-side-a tracking-wide mt-0.5 [text-shadow:0_1px_6px_rgba(0,0,0,0.9)]">
+                        Your pick
                       </span>
                     )}
                   </div>
@@ -574,9 +600,9 @@ export function BattleDetailsView({
                     >
                       {comp2Percent}%
                     </span>
-                    {hasVoted && (
-                      <span className="block text-[10px] md:text-[11px] font-semibold text-ink/70 tracking-wide mt-0.5 [text-shadow:0_1px_6px_rgba(0,0,0,0.9)]">
-                        {isSelected2 ? 'Your pick' : 'Standing'}
+                    {isSelected2 && (
+                      <span className="block text-[11px] font-semibold text-side-b tracking-wide mt-0.5 [text-shadow:0_1px_6px_rgba(0,0,0,0.9)]">
+                        Your pick
                       </span>
                     )}
                   </div>
@@ -627,12 +653,12 @@ export function BattleDetailsView({
             </div>
           </div>
 
-          {/* ── RIGHT COLUMN (~30%): Editorial Brief, Duration, Contender Introductions & Save Action ── */}
+          {/* ── RIGHT COLUMN (~30%): Editorial Brief, Duration & Contenders ── */}
           <aside className="lg-sticky space-y-5 lg:rounded-2xl lg:bg-surface/90 lg:border lg:border-line lg:p-5 xl:p-6">
             {/* Desktop Title & Inline Save/Share Controls */}
             <div className="hidden lg:block space-y-2">
               <div className="flex items-start justify-between gap-3">
-                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-accent pt-1.5">
+                <p className="text-xs font-medium text-accent pt-1.5">
                   {battle.category || 'Opinion Arena'}
                 </p>
                 {inlineActionButtons}
@@ -653,32 +679,23 @@ export function BattleDetailsView({
             )}
 
             {/* Duration & Live Tally */}
-            <div className="flex items-center justify-between gap-3 py-3 border-y border-line/80">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-8 h-8 rounded-full bg-surface-2 border border-line flex items-center justify-center text-accent shrink-0">
-                  <Clock size={14} strokeWidth={2.2} />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-[11px] uppercase tracking-[0.1em] text-faint font-semibold">
-                    Duration
-                  </div>
-                  <div className="text-xs sm:text-[13px] font-semibold text-ink truncate">
-                    {durationInfo.primary}
-                    {durationInfo.secondary ? (
-                      <span className="text-muted font-normal"> · {durationInfo.secondary}</span>
-                    ) : null}
-                  </div>
+            <div className="flex items-center gap-2.5 py-3 border-y border-line">
+              <Clock size={15} strokeWidth={2} className="text-accent shrink-0" />
+              <div className="min-w-0">
+                <div className="text-xs font-medium text-ink truncate">
+                  {durationInfo.primary}
+                  {durationInfo.secondary ? (
+                    <span className="text-muted font-normal"> · {durationInfo.secondary}</span>
+                  ) : null}
                 </div>
               </div>
             </div>
 
             {/* Contenders Presentation */}
-            <div className="space-y-2.5">
-              <h2 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-muted">
-                Contenders
-              </h2>
+            <div className="space-y-2">
+              <h2 className="text-xs font-medium text-muted">Contenders</h2>
 
-              <div className="space-y-2.5">
+              <div className="divide-y divide-line">
                 {[
                   { comp: comp1, opponent: comp2, corner: 'red' as const, selected: isSelected1 },
                   { comp: comp2, opponent: comp1, corner: 'blue' as const, selected: isSelected2 },
@@ -689,15 +706,17 @@ export function BattleDetailsView({
                       key={comp.id}
                       type="button"
                       onClick={() => openContenderModal(comp, opponent, corner)}
-                      className={`w-full text-left rounded-xl p-3 bg-bg/70 hover:bg-surface-2/80 border transition-all group cursor-pointer flex items-start gap-3 ${
-                        selected
-                          ? isSideA
-                            ? 'border-side-a/60'
-                            : 'border-side-b/60'
-                          : 'border-line/80 hover:border-line-strong'
-                      }`}
+                      className="w-full text-left py-3 px-1.5 -mx-1.5 rounded-xl hover:bg-surface-2/60 transition-colors group cursor-pointer flex items-start gap-3"
                     >
-                      <div className="relative w-12 h-14 rounded-lg overflow-hidden shrink-0 bg-surface-2 border border-line/80">
+                      <div
+                        className={`relative w-12 h-14 rounded-lg overflow-hidden shrink-0 bg-surface-2 border ${
+                          selected
+                            ? isSideA
+                              ? 'border-side-a/80'
+                              : 'border-side-b/80'
+                            : 'border-line'
+                        }`}
+                      >
                         <Image
                           src={comp.photoUrl}
                           alt={comp.name}
@@ -732,7 +751,7 @@ export function BattleDetailsView({
                           />
                         </div>
                         {comp.author && (
-                          <p className="text-[11px] font-medium text-muted truncate mt-0.5">
+                          <p className="text-xs text-muted truncate mt-0.5">
                             {comp.author}
                           </p>
                         )}
@@ -747,23 +766,6 @@ export function BattleDetailsView({
                 })}
               </div>
             </div>
-
-            {/* Primary Save Action */}
-            <div className="pt-1">
-              <button
-                type="button"
-                onClick={handleToggleSave}
-                disabled={savingToggle}
-                className={`w-full h-11 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 transition-all active:scale-[0.99] cursor-pointer border ${
-                  isSaved
-                    ? 'bg-accent/15 border-accent/60 text-accent hover:bg-accent/20'
-                    : 'bg-surface-2 hover:bg-line/80 border-line-strong text-ink'
-                }`}
-              >
-                <Bookmark size={16} strokeWidth={2.2} className={isSaved ? 'fill-accent' : ''} />
-                <span>{isSaved ? 'Saved' : 'Save battle'}</span>
-              </button>
-            </div>
           </aside>
         </div>
       </main>
@@ -773,6 +775,32 @@ export function BattleDetailsView({
         <BattleParticipantModal
           {...participantModal}
           onClose={() => setParticipantModal(null)}
+        />
+      )}
+
+      {battle && comp1 && comp2 && (
+        <ShareContestModal
+          isOpen={isShareOpen}
+          onClose={() => setIsShareOpen(false)}
+          contestId={battle.id}
+          title={battle.title}
+          subtitle={battle.category}
+          statusLabel={durationInfo.primary}
+          totalVotes={battle.totalVotes}
+          battleSides={[
+            {
+              name: comp1.name,
+              photo: comp1.photoUrl,
+              percent: comp1.percentage,
+              votes: comp1.votes,
+            },
+            {
+              name: comp2.name,
+              photo: comp2.photoUrl,
+              percent: comp2.percentage,
+              votes: comp2.votes,
+            },
+          ]}
         />
       )}
     </div>

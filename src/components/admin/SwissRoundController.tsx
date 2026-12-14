@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Shuffle,
   Play,
@@ -11,18 +11,8 @@ import {
   Award,
 } from 'lucide-react';
 import type { Contest } from '@/services/contestService';
-import { updateContest } from '@/services/contestService';
-import { getParticipants } from '@/services/participantService';
-import { logAdminAction } from '@/services/analyticsService';
-import {
-  createInitialSwissStandings,
-  generateNextSwissRound,
-  generateSwissRound1,
-  scoreSwissGroupRound,
-  selectSwissAdvancers,
-  type SwissGroup,
-  type SwissStanding,
-} from '@/utils/swissAlgorithm';
+import { apiFetch } from '@/lib/apiClient';
+import type { SwissGroup, SwissStanding } from '@/utils/swissAlgorithm';
 
 export interface SwissRoundControllerProps {
   contests: Contest[];
@@ -32,25 +22,20 @@ export interface SwissRoundControllerProps {
   onRefreshContests?: () => void;
 }
 
-const DEMO_ROSTER = [
-  { id: 'sw-01', name: 'Aurora Architecture' },
-  { id: 'sw-02', name: 'Quiet Courtyard' },
-  { id: 'sw-03', name: 'Glass Pavilion' },
-  { id: 'sw-04', name: 'Monolith Concrete' },
-  { id: 'sw-05', name: 'Warm Timber Loft' },
-  { id: 'sw-06', name: 'Dusk Bridge Line' },
-  { id: 'sw-07', name: 'Nordic Atrium' },
-  { id: 'sw-08', name: 'Solar Facade' },
-  { id: 'sw-09', name: 'Desert Terracotta' },
-  { id: 'sw-10', name: 'Harbor Crane' },
-  { id: 'sw-11', name: 'Spiral Staircase' },
-  { id: 'sw-12', name: 'Minimalist Chapel' },
-];
+interface ServerSwissState {
+  contestId: string;
+  swissEnabled: boolean;
+  totalRounds: number;
+  currentRound: number;
+  roundScored: boolean;
+  repeatPairsCount: number;
+  standings: SwissStanding[];
+  groups: Array<SwissGroup & { groupId?: string; status?: 'pending' | 'active' | 'completed' }>;
+  advancers: SwissStanding[] | null;
+}
 
 export function SwissRoundController({
   contests,
-  actorId,
-  actorRole,
   showToast,
   onRefreshContests,
 }: SwissRoundControllerProps) {
@@ -70,12 +55,53 @@ export function SwissRoundController({
   const [roundScored, setRoundScored] = useState<boolean>(false);
   const [advancers, setAdvancers] = useState<SwissStanding[] | null>(null);
   const [topCut, setTopCut] = useState<number>(4);
-  const [loadingRoster, setLoadingRoster] = useState(false);
+  const [busy, setBusy] = useState(false);
 
   const selectedContest = useMemo(
     () => contests.find((c) => c.id === selectedContestId) || multiRoundContests[0] || null,
     [contests, multiRoundContests, selectedContestId]
   );
+
+  const applyServerState = useCallback((state: ServerSwissState) => {
+    setTotalRounds(state.totalRounds || 3);
+    setCurrentRound(state.currentRound || 0);
+    setRoundScored(Boolean(state.roundScored));
+    setRepeatPairsCount(state.repeatPairsCount || 0);
+    setStandings(Array.isArray(state.standings) ? state.standings : []);
+    setGroups(Array.isArray(state.groups) ? state.groups : []);
+    setAdvancers(Array.isArray(state.advancers) && state.advancers.length > 0 ? state.advancers : null);
+  }, []);
+
+  // Load live persisted Swiss state from PostgreSQL whenever selected contest changes
+  useEffect(() => {
+    const cid = selectedContest?.id;
+    if (!cid) return;
+    let active = true;
+    setBusy(true);
+
+    apiFetch<{ state: ServerSwissState }>(
+      `/api/swiss?contestId=${encodeURIComponent(cid)}`
+    )
+      .then((res) => {
+        if (!active) return;
+        if (!res.error && res.data?.state) {
+          applyServerState(res.data.state);
+        } else {
+          setCurrentRound(0);
+          setStandings([]);
+          setGroups([]);
+          setRoundScored(false);
+          setAdvancers(null);
+        }
+      })
+      .finally(() => {
+        if (active) setBusy(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [selectedContest?.id, applyServerState]);
 
   const nameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -83,165 +109,40 @@ export function SwissRoundController({
     return map;
   }, [standings]);
 
-  const handleStartRound1 = async () => {
+  const runSwissAction = async (
+    action:
+      | 'generate_round_1'
+      | 'score_round'
+      | 'generate_next_round'
+      | 'select_advancers'
+      | 'reset',
+    extra: Record<string, unknown> = {},
+    successMessage: (state: ServerSwissState) => string
+  ) => {
     if (!selectedContest) return;
-    setLoadingRoster(true);
+    setBusy(true);
     try {
-      const { data: realParticipants } = await getParticipants(selectedContest.id, 'approved');
-      const roster =
-        realParticipants && realParticipants.length >= 4
-          ? realParticipants.map((p, idx) => ({
-              id: p.id,
-              name:
-                p.submission_data?.name ||
-                p.profiles?.display_name ||
-                p.profiles?.username ||
-                `Entrant #${idx + 1}`,
-            }))
-          : DEMO_ROSTER;
-
-      const initialStandings = createInitialSwissStandings(roster);
-      const r1Groups = generateSwissRound1(
-        initialStandings.map((s) => s.participantId),
-        4
-      );
-
-      setStandings(initialStandings);
-      setGroups(r1Groups);
-      setCurrentRound(1);
-      setRepeatPairsCount(0);
-      setRoundScored(false);
-      setAdvancers(null);
-
-      await updateContest(selectedContest.id, {
-        swiss_enabled: true,
-        swiss_rounds_total: totalRounds,
-        current_round: 1,
-      });
-
-      logAdminAction({
-        actor_id: actorId,
-        actor_role: actorRole,
-        action: 'swiss_generate_round_1',
-        target_type: 'swiss_round',
-        target_id: selectedContest.id,
-        details: {
-          contestTitle: selectedContest.title,
-          entrants: roster.length,
-          groupsCount: r1Groups.length,
-          groupSize: 4,
+      const res = await apiFetch<{ state: ServerSwissState }>('/api/swiss', {
+        method: 'POST',
+        body: {
+          contestId: selectedContest.id,
+          action,
+          ...extra,
         },
+        requireAuth: true,
       });
 
-      showToast(`Round 1 generated: ${r1Groups.length} groups of 4.`);
+      if (res.error || !res.data?.state) {
+        showToast(res.error || 'Swiss action failed.');
+        return;
+      }
+
+      applyServerState(res.data.state);
+      showToast(successMessage(res.data.state));
       onRefreshContests?.();
     } finally {
-      setLoadingRoster(false);
+      setBusy(false);
     }
-  };
-
-  const handleScoreCurrentRound = () => {
-    if (groups.length === 0 || standings.length === 0) return;
-
-    // Generate normalized weighted vote shares per 4-player group (100% per group)
-    const shares: Record<string, number> = {};
-    groups.forEach((group, gIdx) => {
-      const rawWeights = group.participantIds.map((pid, idx) => {
-        const hash = pid.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
-        return 18 + ((hash + currentRound * 17 + gIdx * 7 + idx * 11) % 35);
-      });
-      const sum = rawWeights.reduce((a, b) => a + b, 0);
-      group.participantIds.forEach((pid, idx) => {
-        shares[pid] = Math.round((rawWeights[idx] / sum) * 1000) / 10;
-      });
-    });
-
-    const { standings: updatedStandings } = scoreSwissGroupRound(standings, groups, shares);
-    setStandings(updatedStandings);
-    setRoundScored(true);
-
-    if (selectedContest) {
-      logAdminAction({
-        actor_id: actorId,
-        actor_role: actorRole,
-        action: `swiss_score_round_${currentRound}`,
-        target_type: 'swiss_round',
-        target_id: selectedContest.id,
-        details: {
-          round: currentRound,
-          leader: updatedStandings[0]?.name || updatedStandings[0]?.participantId,
-        },
-      });
-    }
-
-    showToast(`Round ${currentRound} scored. Standings & Buchholz updated.`);
-  };
-
-  const handleGenerateNextRound = async () => {
-    if (!selectedContest || !roundScored) return;
-    const nextRoundNum = currentRound + 1;
-    const { groups: nextGroups, repeatPairsCount: repeats } = generateNextSwissRound(
-      standings,
-      4
-    );
-
-    setGroups(nextGroups);
-    setCurrentRound(nextRoundNum);
-    setRepeatPairsCount(repeats);
-    setRoundScored(false);
-
-    await updateContest(selectedContest.id, {
-      current_round: nextRoundNum,
-    });
-
-    logAdminAction({
-      actor_id: actorId,
-      actor_role: actorRole,
-      action: `swiss_pair_round_${nextRoundNum}`,
-      target_type: 'swiss_round',
-      target_id: selectedContest.id,
-      details: {
-        round: nextRoundNum,
-        groupsCount: nextGroups.length,
-        repeatPairsCount: repeats,
-      },
-    });
-
-    showToast(
-      `Round ${nextRoundNum} paired (${nextGroups.length} groups · ${repeats} repeat matchups).`
-    );
-    onRefreshContests?.();
-  };
-
-  const handleFinalizeAdvancers = () => {
-    if (standings.length === 0) return;
-    const { advancing } = selectSwissAdvancers(standings, topCut);
-    setAdvancers(advancing);
-
-    if (selectedContest) {
-      logAdminAction({
-        actor_id: actorId,
-        actor_role: actorRole,
-        action: 'swiss_select_advancers',
-        target_type: 'swiss_round',
-        target_id: selectedContest.id,
-        details: {
-          topCut,
-          advancingIds: advancing.map((a) => a.participantId),
-        },
-      });
-    }
-
-    showToast(`Top ${advancing.length} contenders selected for Playoffs.`);
-  };
-
-  const handleReset = () => {
-    setCurrentRound(0);
-    setStandings([]);
-    setGroups([]);
-    setRepeatPairsCount(0);
-    setRoundScored(false);
-    setAdvancers(null);
   };
 
   return (
@@ -262,8 +163,11 @@ export function SwissRoundController({
           {currentRound > 0 && (
             <button
               type="button"
-              onClick={handleReset}
-              className="self-start lg:self-auto h-10 px-3.5 rounded-xl bg-surface-2 hover:bg-line border border-line text-xs font-semibold text-muted hover:text-ink inline-flex items-center gap-1.5"
+              disabled={busy}
+              onClick={() =>
+                runSwissAction('reset', {}, () => 'Swiss rounds and standings reset.')
+              }
+              className="self-start lg:self-auto h-10 px-3.5 rounded-xl bg-surface-2 hover:bg-line disabled:opacity-50 border border-line text-xs font-semibold text-muted hover:text-ink inline-flex items-center gap-1.5"
             >
               <RotateCcw size={13} />
               <span>Reset</span>
@@ -282,10 +186,7 @@ export function SwissRoundController({
             <select
               id="swiss-contest-select"
               value={selectedContest?.id || ''}
-              onChange={(e) => {
-                setSelectedContestId(e.target.value);
-                handleReset();
-              }}
+              onChange={(e) => setSelectedContestId(e.target.value)}
               className="w-full h-11 px-3.5 rounded-xl bg-bg border border-line text-sm text-ink focus:outline-none focus:border-accent"
             >
               {(multiRoundContests.length > 0 ? multiRoundContests : contests).map((c) => (
@@ -341,20 +242,33 @@ export function SwissRoundController({
           {currentRound === 0 ? (
             <button
               type="button"
-              disabled={loadingRoster || !selectedContest}
-              onClick={handleStartRound1}
+              disabled={busy || !selectedContest}
+              onClick={() =>
+                runSwissAction(
+                  'generate_round_1',
+                  { totalRounds },
+                  (st) => `Round 1 generated: ${st.groups.length} groups of 4.`
+                )
+              }
               className="h-11 px-5 rounded-xl bg-accent-solid hover:bg-accent-hover disabled:opacity-50 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors"
             >
               <Play size={15} />
-              <span>{loadingRoster ? 'Preparing Roster...' : 'Generate Round 1 (Groups of 4)'}</span>
+              <span>{busy ? 'Working...' : 'Generate Round 1 (Groups of 4)'}</span>
             </button>
           ) : (
             <>
               {!roundScored && (
                 <button
                   type="button"
-                  onClick={handleScoreCurrentRound}
-                  className="h-11 px-5 rounded-xl bg-accent-solid hover:bg-accent-hover text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors"
+                  disabled={busy}
+                  onClick={() =>
+                    runSwissAction(
+                      'score_round',
+                      {},
+                      (st) => `Round ${st.currentRound} scored. Standings & Buchholz updated.`
+                    )
+                  }
+                  className="h-11 px-5 rounded-xl bg-accent-solid hover:bg-accent-hover disabled:opacity-50 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors"
                 >
                   <CheckCircle2 size={15} />
                   <span>Close &amp; Score Round {currentRound}</span>
@@ -364,8 +278,16 @@ export function SwissRoundController({
               {roundScored && currentRound < totalRounds && (
                 <button
                   type="button"
-                  onClick={handleGenerateNextRound}
-                  className="h-11 px-5 rounded-xl bg-accent-solid hover:bg-accent-hover text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors"
+                  disabled={busy}
+                  onClick={() =>
+                    runSwissAction(
+                      'generate_next_round',
+                      {},
+                      (st) =>
+                        `Round ${st.currentRound} paired (${st.groups.length} groups · ${st.repeatPairsCount} repeat matchups).`
+                    )
+                  }
+                  className="h-11 px-5 rounded-xl bg-accent-solid hover:bg-accent-hover disabled:opacity-50 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors"
                 >
                   <Shuffle size={15} />
                   <span>Generate Round {currentRound + 1} Pairings</span>
@@ -375,8 +297,16 @@ export function SwissRoundController({
               {roundScored && (
                 <button
                   type="button"
-                  onClick={handleFinalizeAdvancers}
-                  className="h-11 px-5 rounded-xl bg-surface-2 hover:bg-line border border-accent/50 text-accent-soft text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors"
+                  disabled={busy}
+                  onClick={() =>
+                    runSwissAction(
+                      'select_advancers',
+                      { topCut },
+                      (st) =>
+                        `Top ${st.advancers?.length ?? topCut} contenders selected for Playoffs.`
+                    )
+                  }
+                  className="h-11 px-5 rounded-xl bg-surface-2 hover:bg-line disabled:opacity-50 border border-accent/50 text-accent-soft text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors"
                 >
                   <Trophy size={15} />
                   <span>Select Top {topCut} Advancers</span>
@@ -499,7 +429,7 @@ export function SwissRoundController({
               </thead>
               <tbody className="divide-y divide-line">
                 {standings.map((row, index) => {
-                  const isInCut = index < topCut;
+                  const isInCut = index < topCut && !row.eliminated;
                   return (
                     <tr
                       key={row.participantId}

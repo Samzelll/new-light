@@ -2,7 +2,7 @@
 
 import { useEffect } from 'react';
 import { useChrome } from '@/components/navigation/ChromeContext';
-import { AvatarButton, BrandMark, FilterButton } from './HeaderParts';
+import { AvatarButton, BrandMark, FilterButton, NotificationBell } from './HeaderParts';
 
 export type MainTab = 'contests' | 'feed' | 'battles';
 
@@ -87,6 +87,8 @@ export function AppHeader({
             count={activeFilterCount}
             onClick={openFilters}
           />
+
+          <NotificationBell className="hidden sm:grid" />
 
           <AvatarButton onClick={openDrawer} />
         </div>

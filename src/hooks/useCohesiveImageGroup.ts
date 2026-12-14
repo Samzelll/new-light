@@ -1,73 +1,28 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-
-const decodedUrlCache = new Set<string>();
-const inflightLoads = new Map<string, Promise<void>>();
+import {
+  isPhotoDecoded,
+  markPhotoDecoded,
+  prefetchPhotos,
+  preloadPhotoGroup,
+  type Priority,
+} from '@/perf/imageScheduler';
 
 export function isImageWarmed(url?: string | null): boolean {
-  if (!url) return false;
-  return decodedUrlCache.has(url);
+  return isPhotoDecoded(url);
 }
 
 export function markImageWarmed(url?: string | null): void {
-  if (url) decodedUrlCache.add(url);
-}
-
-function loadSingleImage(url: string): Promise<void> {
-  if (!url || typeof window === 'undefined') return Promise.resolve();
-  if (decodedUrlCache.has(url)) return Promise.resolve();
-
-  const existing = inflightLoads.get(url);
-  if (existing) return existing;
-
-  const promise = new Promise<void>((resolve) => {
-    const img = new window.Image();
-    img.referrerPolicy = 'no-referrer';
-
-    let settled = false;
-    const done = (markDecoded: boolean) => {
-      if (settled) return;
-      settled = true;
-      if (markDecoded) decodedUrlCache.add(url);
-      inflightLoads.delete(url);
-      resolve();
-    };
-
-    img.onload = () => {
-      if (typeof img.decode === 'function') {
-        img
-          .decode()
-          .then(() => done(true))
-          .catch(() => done(true));
-      } else {
-        done(true);
-      }
-    };
-
-    img.onerror = () => done(false);
-    img.src = url;
-
-    if (img.complete && img.naturalWidth > 0) {
-      done(true);
-    }
-  });
-
-  inflightLoads.set(url, promise);
-  return promise;
+  markPhotoDecoded(url);
 }
 
 /**
- * Quietly warms a list of image URLs into browser cache & memory set
- * (ideal for hover/touch prefetching or preparing the next gallery).
+ * Quietly warms a list of image URLs through the unified priority scheduler
+ * at low priority so background prefetch never stalls active visible photos.
  */
 export function warmImageUrls(urls: Array<string | null | undefined>): void {
-  if (typeof window === 'undefined') return;
-  for (const raw of urls) {
-    if (typeof raw === 'string' && raw.trim().length > 0) {
-      void loadSingleImage(raw);
-    }
-  }
+  prefetchPhotos(urls, { priority: 2, scope: 'warm', direct: true });
 }
 
 export interface UseCohesiveImageGroupOptions {
@@ -75,17 +30,21 @@ export interface UseCohesiveImageGroupOptions {
   timeoutMs?: number;
   /** Disable loading until parent data is ready */
   enabled?: boolean;
+  /** Scheduler priority (0 = active viewport, 1 = next slide, 2 = background) */
+  priority?: Priority;
+  /** Cancellation scope for the unified scheduler */
+  scope?: string;
 }
 
 /**
- * Coordinates a group of photos so they decode in parallel and fade in
- * cohesively at the exact same moment, preventing ragged piece-by-piece popping.
+ * Coordinates a group of photos via the unified image scheduler so they decode
+ * in parallel and fade in cohesively at the exact same moment.
  */
 export function useCohesiveImageGroup(
   urls: Array<string | null | undefined>,
-  options: UseCohesiveImageGroupOptions = {}
+  options: UseCohesiveImageGroupOptions = {},
 ): { ready: boolean; totalCount: number } {
-  const { timeoutMs = 1350, enabled = true } = options;
+  const { timeoutMs = 1350, enabled = true, priority = 0, scope = 'group' } = options;
 
   const cleanUrls = useMemo(() => {
     const unique: string[] = [];
@@ -102,10 +61,10 @@ export function useCohesiveImageGroup(
   const signature = cleanUrls.join('|');
 
   const alreadyReady =
-    !enabled || cleanUrls.length === 0 || cleanUrls.every((u) => decodedUrlCache.has(u));
+    !enabled || cleanUrls.length === 0 || cleanUrls.every((u) => isPhotoDecoded(u));
 
   const [readySignature, setReadySignature] = useState<string>(() =>
-    alreadyReady ? signature : ''
+    alreadyReady ? signature : '',
   );
 
   const isReady = alreadyReady || readySignature === signature;
@@ -116,7 +75,7 @@ export function useCohesiveImageGroup(
       return;
     }
 
-    if (cleanUrls.every((u) => decodedUrlCache.has(u))) {
+    if (cleanUrls.every((u) => isPhotoDecoded(u))) {
       setReadySignature(signature);
       return;
     }
@@ -133,19 +92,18 @@ export function useCohesiveImageGroup(
       });
     };
 
-    const timer = window.setTimeout(reveal, timeoutMs);
-
-    Promise.all(cleanUrls.map((url) => loadSingleImage(url))).then(() => {
-      window.clearTimeout(timer);
-      reveal();
-    });
+    void preloadPhotoGroup(cleanUrls, {
+      priority,
+      scope,
+      timeoutMs,
+      direct: true,
+    }).then(reveal);
 
     return () => {
       cancelled = true;
-      window.clearTimeout(timer);
       if (rafId !== null) window.cancelAnimationFrame(rafId);
     };
-  }, [signature, cleanUrls, enabled, timeoutMs]);
+  }, [signature, cleanUrls, enabled, timeoutMs, priority, scope]);
 
   return {
     ready: isReady,

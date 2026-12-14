@@ -1,12 +1,13 @@
-"use client";
+'use client';
 
-import React, { useEffect, useState } from 'react';
-import { ShieldCheck, Trash2, Check, Sparkles, Lock } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { ShieldCheck, Trash2, Check, Sparkles, Lock, SlidersHorizontal } from 'lucide-react';
 import {
   getMyDemographics,
   getMyPreferenceSignals,
   revokeAndDeleteMyAnalyticsData,
   saveMyDemographics,
+  syncDemographicsFromServer,
 } from '@/services/analyticsService';
 import {
   AGE_GROUP_OPTIONS,
@@ -17,26 +18,15 @@ import {
   type UserPreferenceSignal,
 } from '@/types/analytics';
 import { formatDate } from '@/utils/formatters';
-
-const COUNTRY_OPTIONS = [
-  { value: '', label: 'Not specified' },
-  { value: 'US', label: 'United States' },
-  { value: 'GB', label: 'United Kingdom' },
-  { value: 'DE', label: 'Germany' },
-  { value: 'FR', label: 'France' },
-  { value: 'ES', label: 'Spain' },
-  { value: 'IT', label: 'Italy' },
-  { value: 'PL', label: 'Poland' },
-  { value: 'UA', label: 'Ukraine' },
-  { value: 'RU', label: 'Russia' },
-  { value: 'KZ', label: 'Kazakhstan' },
-  { value: 'CA', label: 'Canada' },
-  { value: 'JP', label: 'Japan' },
-  { value: 'KR', label: 'South Korea' },
-  { value: 'BR', label: 'Brazil' },
-  { value: 'AU', label: 'Australia' },
-  { value: 'OTHER', label: 'Other' },
-];
+import { getCountryOptionsWithDetected } from '@/lib/countries';
+import {
+  GoogleMapsLocationPicker,
+  type DetectedLocationPayload,
+} from '@/components/maps/GoogleMapsLocationPicker';
+import {
+  DEMOGRAPHICS_UPDATED_EVENT,
+  OPEN_PREFERENCES_MODAL_EVENT,
+} from '@/components/onboarding/DemographicsModal';
 
 export interface PrivacyDemographicsPanelProps {
   userId: string;
@@ -46,6 +36,7 @@ export function PrivacyDemographicsPanel({ userId }: PrivacyDemographicsPanelPro
   const [ageGroup, setAgeGroup] = useState<AgeGroup>('prefer_not_to_say');
   const [gender, setGender] = useState<GenderOption>('prefer_not_to_say');
   const [countryCode, setCountryCode] = useState('');
+  const [detectedCountryName, setDetectedCountryName] = useState('');
   const [region, setRegion] = useState('');
   const [analyticsConsent, setAnalyticsConsent] = useState(false);
   const [consentedAt, setConsentedAt] = useState<string | null>(null);
@@ -54,17 +45,59 @@ export function PrivacyDemographicsPanel({ userId }: PrivacyDemographicsPanelPro
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deletedNotice, setDeletedNotice] = useState(false);
 
-  useEffect(() => {
-    if (!userId) return;
-    const demo = getMyDemographics(userId);
+  const hydrateLocal = useCallback((uid: string) => {
+    const demo = getMyDemographics(uid);
     setAgeGroup(demo.age_group);
     setGender(demo.gender);
     setCountryCode(demo.country_code);
+    setDetectedCountryName('');
     setRegion(demo.region);
     setAnalyticsConsent(demo.analytics_consent);
     setConsentedAt(demo.consented_at);
-    setSignals(getMyPreferenceSignals(userId));
-  }, [userId]);
+    setSignals(getMyPreferenceSignals(uid));
+  }, []);
+
+  useEffect(() => {
+    if (!userId) return;
+    let active = true;
+    hydrateLocal(userId);
+
+    syncDemographicsFromServer(userId)
+      .then((res) => {
+        if (!active) return;
+        setAgeGroup(res.demographics.age_group);
+        setGender(res.demographics.gender);
+        setCountryCode(res.demographics.country_code);
+        setRegion(res.demographics.region);
+        setAnalyticsConsent(res.demographics.analytics_consent);
+        setConsentedAt(res.demographics.consented_at);
+        setSignals(res.signals);
+      })
+      .catch(() => {});
+
+    const handleUpdated = () => hydrateLocal(userId);
+    window.addEventListener(DEMOGRAPHICS_UPDATED_EVENT, handleUpdated);
+
+    return () => {
+      active = false;
+      window.removeEventListener(DEMOGRAPHICS_UPDATED_EVENT, handleUpdated);
+    };
+  }, [userId, hydrateLocal]);
+
+  const countryOptions = useMemo(
+    () => getCountryOptionsWithDetected(countryCode, detectedCountryName, 'Not specified'),
+    [countryCode, detectedCountryName]
+  );
+
+  const handleLocationDetected = useCallback((loc: DetectedLocationPayload) => {
+    if (loc.countryCode) {
+      setCountryCode(loc.countryCode.toUpperCase());
+      setDetectedCountryName(loc.countryName);
+    }
+    if (loc.region) {
+      setRegion(loc.region);
+    }
+  }, []);
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -72,7 +105,7 @@ export function PrivacyDemographicsPanel({ userId }: PrivacyDemographicsPanelPro
       age_group: ageGroup,
       gender,
       country_code: countryCode,
-      region,
+      region: region.trim(),
       analytics_consent: analyticsConsent,
       onboarding_completed: true,
     });
@@ -88,6 +121,7 @@ export function PrivacyDemographicsPanel({ userId }: PrivacyDemographicsPanelPro
     setAgeGroup(cleared.age_group);
     setGender(cleared.gender);
     setCountryCode(cleared.country_code);
+    setDetectedCountryName('');
     setRegion(cleared.region);
     setAnalyticsConsent(false);
     setConsentedAt(null);
@@ -98,137 +132,208 @@ export function PrivacyDemographicsPanel({ userId }: PrivacyDemographicsPanelPro
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       {/* Demographics & Consent Form */}
       <form
         onSubmit={handleSave}
-        className="rounded-2xl bg-surface border border-line p-5 sm:p-6 space-y-5"
+        className="rounded-2xl bg-surface border border-line p-5 sm:p-6 space-y-6"
       >
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-4 border-b border-line">
-          <div>
+        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 pb-5 border-b border-line">
+          <div className="space-y-1">
             <h2 className="font-display text-lg font-bold text-ink flex items-center gap-2">
               <ShieldCheck size={18} className="text-accent" />
               <span>Demographics &amp; Analytics Consent</span>
             </h2>
-            <p className="text-xs text-muted mt-1 leading-relaxed">
+            <p className="text-xs text-muted leading-relaxed">
               Stored privately for your account only. Never displayed on your public profile.
             </p>
           </div>
-          {consentedAt && analyticsConsent ? (
-            <span className="text-xs font-semibold text-accent-soft shrink-0">
-              Opted in · {formatDate(consentedAt)}
-            </span>
-          ) : (
-            <span className="text-xs font-medium text-muted shrink-0">Analytics off</span>
-          )}
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label
-              htmlFor="priv-age"
-              className="block text-xs font-semibold uppercase tracking-wider text-muted mb-1.5"
-            >
-              Age Group
-            </label>
-            <select
-              id="priv-age"
-              value={ageGroup}
-              onChange={(e) => setAgeGroup(e.target.value as AgeGroup)}
-              className="w-full h-11 px-3.5 rounded-xl bg-surface-2 border border-line text-sm text-ink focus:outline-none focus:border-accent"
-            >
-              {AGE_GROUP_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label
-              htmlFor="priv-gender"
-              className="block text-xs font-semibold uppercase tracking-wider text-muted mb-1.5"
-            >
-              Gender
-            </label>
-            <select
-              id="priv-gender"
-              value={gender}
-              onChange={(e) => setGender(e.target.value as GenderOption)}
-              className="w-full h-11 px-3.5 rounded-xl bg-surface-2 border border-line text-sm text-ink focus:outline-none focus:border-accent"
-            >
-              {GENDER_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label
-              htmlFor="priv-country"
-              className="block text-xs font-semibold uppercase tracking-wider text-muted mb-1.5"
-            >
-              Country
-            </label>
-            <select
-              id="priv-country"
-              value={countryCode}
-              onChange={(e) => setCountryCode(e.target.value)}
-              className="w-full h-11 px-3.5 rounded-xl bg-surface-2 border border-line text-sm text-ink focus:outline-none focus:border-accent"
-            >
-              {COUNTRY_OPTIONS.map((c) => (
-                <option key={c.value || 'none'} value={c.value}>
-                  {c.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label
-              htmlFor="priv-region"
-              className="block text-xs font-semibold uppercase tracking-wider text-muted mb-1.5"
-            >
-              Approx. Region
-            </label>
-            <input
-              id="priv-region"
-              type="text"
-              value={region}
-              onChange={(e) => setRegion(e.target.value)}
-              maxLength={80}
-              placeholder="e.g. Western Europe, Texas"
-              className="w-full h-11 px-3.5 rounded-xl bg-surface-2 border border-line text-sm text-ink placeholder:text-faint focus:outline-none focus:border-accent"
-            />
-          </div>
-        </div>
-
-        {/* Explicit Consent Switch */}
-        <div className="rounded-xl bg-surface-2 border border-line p-4">
-          <label className="flex items-start justify-between gap-4 cursor-pointer">
-            <div className="space-y-1">
-              <span className="text-sm font-semibold text-ink block">
-                Participate in anonymized preference research
+          <div className="flex items-center gap-3 shrink-0">
+            {consentedAt && analyticsConsent ? (
+              <span className="text-xs font-medium text-accent-soft">
+                Opted in · {formatDate(consentedAt)}
               </span>
-              <span className="text-xs text-muted block leading-relaxed">
+            ) : (
+              <span className="text-xs text-muted">Analytics off</span>
+            )}
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new CustomEvent(OPEN_PREFERENCES_MODAL_EVENT))}
+              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-line bg-surface-2 hover:border-line-strong text-xs font-medium text-muted hover:text-ink transition-colors whitespace-nowrap"
+            >
+              <SlidersHorizontal size={13} className="text-accent" />
+              <span>Quick setup</span>
+            </button>
+          </div>
+        </div>
+
+        {/* 01. Age group */}
+        <section className="space-y-3" aria-labelledby="priv-age-heading">
+          <div className="flex items-baseline gap-2.5">
+            <span className="font-display text-xs font-semibold text-accent tabular-nums">01</span>
+            <h3 id="priv-age-heading" className="text-sm font-semibold text-ink">
+              Age group
+            </h3>
+          </div>
+          <div className="grid grid-cols-3 sm:grid-cols-4 gap-2" role="radiogroup" aria-labelledby="priv-age-heading">
+            {AGE_GROUP_OPTIONS.map((opt) => {
+              const selected = ageGroup === opt.value;
+              const isPreferNot = opt.value === 'prefer_not_to_say';
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() => setAgeGroup(opt.value)}
+                  className={`h-10 px-3 rounded-xl border text-xs font-medium transition-colors whitespace-nowrap ${
+                    isPreferNot ? 'col-span-3 sm:col-span-2' : ''
+                  } ${
+                    selected
+                      ? 'border-accent bg-accent/15 text-ink font-semibold'
+                      : 'border-line bg-surface-2/70 text-muted hover:text-ink hover:border-line-strong'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* 02. Gender */}
+        <section className="pt-5 border-t border-line space-y-3" aria-labelledby="priv-gender-heading">
+          <div className="flex items-baseline gap-2.5">
+            <span className="font-display text-xs font-semibold text-accent tabular-nums">02</span>
+            <h3 id="priv-gender-heading" className="text-sm font-semibold text-ink">
+              Gender
+            </h3>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2" role="radiogroup" aria-labelledby="priv-gender-heading">
+            {GENDER_OPTIONS.map((opt) => {
+              const selected = gender === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() => setGender(opt.value)}
+                  className={`h-10 px-3 rounded-xl border text-xs font-medium transition-colors whitespace-nowrap ${
+                    selected
+                      ? 'border-accent bg-accent/15 text-ink font-semibold'
+                      : 'border-line bg-surface-2/70 text-muted hover:text-ink hover:border-line-strong'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* 03. Country & region */}
+        <section className="pt-5 border-t border-line space-y-4" aria-labelledby="priv-country-heading">
+          <div className="flex items-baseline justify-between gap-2">
+            <div className="flex items-baseline gap-2.5">
+              <span className="font-display text-xs font-semibold text-accent tabular-nums">03</span>
+              <h3 id="priv-country-heading" className="text-sm font-semibold text-ink">
+                Country &amp; region
+              </h3>
+            </div>
+            <span className="text-xs text-faint">Google Maps or manual</span>
+          </div>
+
+          <GoogleMapsLocationPicker
+            countryCode={countryCode}
+            region={region}
+            onLocationDetected={handleLocationDetected}
+            compact
+          />
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+            <div className="space-y-1.5">
+              <label htmlFor="priv-country" className="block text-xs font-medium text-muted">
+                Country
+              </label>
+              <select
+                id="priv-country"
+                value={countryCode}
+                onChange={(e) => {
+                  setCountryCode(e.target.value);
+                  setDetectedCountryName('');
+                }}
+                className="w-full h-11 px-3.5 rounded-xl bg-surface-2 border border-line text-sm text-ink focus:outline-none focus:border-accent"
+              >
+                {countryOptions.map((c) => (
+                  <option key={c.value || 'none'} value={c.value}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="priv-region" className="block text-xs font-medium text-muted">
+                Approximate region
+              </label>
+              <input
+                id="priv-region"
+                type="text"
+                value={region}
+                onChange={(e) => setRegion(e.target.value)}
+                maxLength={80}
+                placeholder="e.g. Western Europe, Texas"
+                className="w-full h-11 px-3.5 rounded-xl bg-surface-2 border border-line text-sm text-ink placeholder:text-faint focus:outline-none focus:border-accent"
+              />
+            </div>
+          </div>
+
+          <p className="flex items-center gap-1.5 text-xs text-faint">
+            <Lock size={12} className="shrink-0" />
+            <span>Only coarse country &amp; region are stored — exact coordinates are never saved.</span>
+          </p>
+        </section>
+
+        {/* 04. Explicit Consent Switch */}
+        <section className="pt-5 border-t border-line" aria-labelledby="priv-consent-heading">
+          <div className="flex items-start justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-baseline gap-2.5">
+                <span className="font-display text-xs font-semibold text-accent tabular-nums">04</span>
+                <h3 id="priv-consent-heading" className="text-sm font-semibold text-ink">
+                  Participate in anonymized preference research
+                </h3>
+              </div>
+              <p className="text-xs text-muted leading-relaxed pl-6">
                 When enabled, votes on research-classified battles help form k-anonymous cohort
                 insights (minimum 10 respondents per group). Turning this off immediately removes
                 your stored preference signals.
-              </span>
+              </p>
             </div>
-            <input
-              type="checkbox"
-              checked={analyticsConsent}
-              onChange={(e) => setAnalyticsConsent(e.target.checked)}
-              className="mt-1 h-5 w-5 shrink-0 accent-[#c9a87c] rounded cursor-pointer"
-            />
-          </label>
-        </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={analyticsConsent}
+              aria-labelledby="priv-consent-heading"
+              onClick={() => setAnalyticsConsent((prev) => !prev)}
+              className={`relative mt-0.5 inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
+                analyticsConsent
+                  ? 'bg-accent-solid border-accent'
+                  : 'bg-surface-2 border-line-strong'
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 rounded-full bg-white shadow-xs transition-transform ${
+                  analyticsConsent ? 'translate-x-5.5' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
+        </section>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-line">
           <div className="text-xs font-medium min-h-[18px]">
             {savedNotice && (
               <span className="inline-flex items-center gap-1.5 text-accent-soft">
@@ -244,7 +349,7 @@ export function PrivacyDemographicsPanel({ userId }: PrivacyDemographicsPanelPro
 
           <button
             type="submit"
-            className="h-11 px-6 rounded-xl bg-accent-solid hover:bg-accent-hover text-white text-sm font-semibold transition-colors shadow-sm"
+            className="h-11 px-6 rounded-xl bg-accent-solid hover:bg-accent-hover text-white text-sm font-semibold transition-colors shadow-sm whitespace-nowrap"
           >
             Save Privacy Settings
           </button>
@@ -311,7 +416,7 @@ export function PrivacyDemographicsPanel({ userId }: PrivacyDemographicsPanelPro
           <button
             type="button"
             onClick={() => setConfirmDelete(true)}
-            className="h-11 px-4 rounded-xl border border-red-500/40 text-red-400 hover:bg-red-500/10 text-xs font-semibold flex items-center justify-center gap-2 shrink-0 transition-colors"
+            className="h-11 px-4 rounded-xl border border-red-500/40 text-red-400 hover:bg-red-500/10 text-xs font-semibold flex items-center justify-center gap-2 shrink-0 transition-colors whitespace-nowrap"
           >
             <Trash2 size={14} />
             <span>Revoke &amp; Delete</span>
@@ -321,14 +426,14 @@ export function PrivacyDemographicsPanel({ userId }: PrivacyDemographicsPanelPro
             <button
               type="button"
               onClick={() => setConfirmDelete(false)}
-              className="h-10 px-3.5 rounded-xl bg-surface-2 border border-line text-xs font-semibold text-muted hover:text-ink"
+              className="h-10 px-3.5 rounded-xl bg-surface-2 border border-line text-xs font-semibold text-muted hover:text-ink whitespace-nowrap"
             >
               Cancel
             </button>
             <button
               type="button"
               onClick={handleDeleteAll}
-              className="h-10 px-4 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-semibold"
+              className="h-10 px-4 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-semibold whitespace-nowrap"
             >
               Confirm Delete
             </button>

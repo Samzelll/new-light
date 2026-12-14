@@ -3,9 +3,10 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
-import { Flame, SlidersHorizontal, User } from 'lucide-react';
+import { Bell, Flame, SlidersHorizontal, User } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { resolveImageUrl, shouldBeUnoptimized } from '@/services/storageService';
+import { getMyNotifications } from '@/services/notificationService';
 
 export function BrandMark({ className = '' }: { className?: string }) {
   return (
@@ -48,6 +49,50 @@ export function FilterButton({
         </span>
       )}
     </button>
+  );
+}
+
+export function NotificationBell({ className = '' }: { className?: string }) {
+  const { isAuthenticated, user } = useAuth();
+  const [unreadCount, setUnreadCount] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    if (!isAuthenticated || !user?.id) {
+      setUnreadCount(0);
+      return;
+    }
+
+    getMyNotifications(10)
+      .then((res) => {
+        if (active) setUnreadCount(res.unreadCount);
+      })
+      .catch(() => {
+        if (active) setUnreadCount(0);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated, user?.id]);
+
+  if (!isAuthenticated) return null;
+
+  return (
+    <Link
+      href="/notifications"
+      aria-label={
+        unreadCount > 0 ? `Notifications, ${unreadCount} unread` : 'Notifications'
+      }
+      className={`relative h-11 w-11 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-surface hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 motion-reduce:transition-none ${className}`}
+    >
+      <Bell size={19} strokeWidth={2} />
+      {unreadCount > 0 && (
+        <span className="absolute right-1.5 top-1.5 grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[10px] font-bold leading-none text-on-accent tabular-nums">
+          {unreadCount > 9 ? '9+' : unreadCount}
+        </span>
+      )}
+    </Link>
   );
 }
 

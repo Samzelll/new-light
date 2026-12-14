@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -11,20 +11,27 @@ import {
   Check,
   Image as ImageIcon,
   Plus,
+  Star,
 } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { getContestById, Contest } from '@/services/contestService';
 import { submitApplication } from '@/services/participantService';
-import { uploadSubmissionPhoto, getPublicUrl } from '@/services/storageService';
+import { MAX_PHOTOS_PER_ENTRY, isSafeMediaUrl } from '@/services/storageService';
 import { LazyImage } from '@/components/common/LazyImage';
+import { LoadingSpinner } from '@/components/common/LoadingSpinner';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { PageShell } from '@/components/navigation/PageShell';
+import { ImageCropUploadModal } from '@/components/common/ImageCropUploadModal';
+
+interface EntryPhoto {
+  url: string;
+  byteSize?: number;
+}
 
 const INPUT_CLASS =
   'w-full rounded-xl bg-bg border border-line px-4 py-3 text-sm text-ink placeholder:text-faint focus:outline-none focus:border-accent transition-colors';
 
-const LABEL_CLASS =
-  'block text-xs font-semibold uppercase tracking-wider text-muted mb-1.5';
+const LABEL_CLASS = 'block text-xs font-medium text-muted mb-1.5';
 
 export default function ApplyClient({ id: propId }: { id?: string }) {
   const routeParams = useParams();
@@ -42,11 +49,13 @@ export default function ApplyClient({ id: propId }: { id?: string }) {
   const [loadingContest, setLoadingContest] = useState(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
 
+  const [entryTitle, setEntryTitle] = useState('');
   const [description, setDescription] = useState('');
   const [photoUrlInput, setPhotoUrlInput] = useState('');
-  const [uploadedPhotos, setUploadedPhotos] = useState<string[]>([]);
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [filePreview, setFilePreview] = useState<string | null>(null);
+  const [photos, setPhotos] = useState<EntryPhoto[]>([]);
+  const [cropFile, setCropFile] = useState<File | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
   const [instagram, setInstagram] = useState('');
   const [website, setWebsite] = useState('');
   const [sponsorName, setSponsorName] = useState('');
@@ -60,7 +69,7 @@ export default function ApplyClient({ id: propId }: { id?: string }) {
     async function fetchContest() {
       if (!id) return;
       setLoadingContest(true);
-      const { data, error } = await getContestById(id);
+      const { data, error } = await getContestById(id, { forceRefresh: true });
       if (error || !data) {
         setFetchError(error || 'Contest not found');
       } else {
@@ -71,25 +80,56 @@ export default function ApplyClient({ id: propId }: { id?: string }) {
     fetchContest();
   }, [id]);
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const remainingSlots = Math.max(0, MAX_PHOTOS_PER_ENTRY - photos.length);
+
+  const handleFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      setSelectedFile(file);
-      const preview = URL.createObjectURL(file);
-      setFilePreview(preview);
+    e.target.value = '';
+    if (!file) return;
+    if (photos.length >= MAX_PHOTOS_PER_ENTRY) {
+      setFormNotice({
+        type: 'error',
+        message: `You can attach up to ${MAX_PHOTOS_PER_ENTRY} photos per entry.`,
+      });
+      return;
     }
+    setFormNotice(null);
+    setCropFile(file);
   };
 
   const handleAddPhotoUrl = () => {
     const trimmed = photoUrlInput.trim();
-    if (trimmed) {
-      setUploadedPhotos((prev) => [...prev, trimmed]);
-      setPhotoUrlInput('');
+    if (!trimmed) return;
+    if (photos.length >= MAX_PHOTOS_PER_ENTRY) {
+      setFormNotice({
+        type: 'error',
+        message: `Maximum ${MAX_PHOTOS_PER_ENTRY} photos allowed per entry.`,
+      });
+      return;
     }
+    if (!isSafeMediaUrl(trimmed)) {
+      setFormNotice({
+        type: 'error',
+        message: 'Please enter a valid https:// image URL.',
+      });
+      return;
+    }
+    setFormNotice(null);
+    setPhotos((prev) => [...prev, { url: trimmed }]);
+    setPhotoUrlInput('');
   };
 
   const handleRemovePhoto = (index: number) => {
-    setUploadedPhotos((prev) => prev.filter((_, i) => i !== index));
+    setPhotos((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const handleSetCover = (index: number) => {
+    if (index === 0) return;
+    setPhotos((prev) => {
+      const next = [...prev];
+      const [chosen] = next.splice(index, 1);
+      return [chosen, ...next];
+    });
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -97,7 +137,7 @@ export default function ApplyClient({ id: propId }: { id?: string }) {
     setFormNotice(null);
 
     if (!isAuthenticated || !user) {
-      setFormNotice({ type: 'error', message: 'You must be signed in to submit an application.' });
+      setFormNotice({ type: 'error', message: 'You must be signed in to submit an entry.' });
       return;
     }
 
@@ -106,34 +146,22 @@ export default function ApplyClient({ id: propId }: { id?: string }) {
       return;
     }
 
+    if (photos.length === 0) {
+      setFormNotice({
+        type: 'error',
+        message: 'Add at least one framed photo before submitting.',
+      });
+      return;
+    }
+
     setIsSubmitting(true);
 
     try {
-      const finalPhotos: string[] = [...uploadedPhotos];
-
-      if (selectedFile) {
-        const tempId = `p_${Date.now()}`;
-        const { path, error: uploadErr } = await uploadSubmissionPhoto(contest.id, tempId, 0, selectedFile);
-        if (uploadErr) {
-          console.warn('Storage upload warning:', uploadErr);
-          if (filePreview) finalPhotos.push(filePreview);
-        } else if (path) {
-          finalPhotos.push(getPublicUrl('submissions', path));
-        }
-      } else if (filePreview) {
-        finalPhotos.push(filePreview);
-      }
-
-      if (finalPhotos.length === 0) {
-        setFormNotice({ type: 'error', message: 'Please provide at least one photo or photo URL for your entry.' });
-        setIsSubmitting(false);
-        return;
-      }
-
       const tags = tagsInput
         .split(',')
         .map((t) => t.trim())
-        .filter(Boolean);
+        .filter(Boolean)
+        .slice(0, 8);
 
       const socialLinks: Record<string, string> = {};
       if (instagram.trim()) socialLinks.instagram = instagram.trim();
@@ -143,10 +171,14 @@ export default function ApplyClient({ id: propId }: { id?: string }) {
         ? { name: sponsorName.trim(), url: sponsorUrl.trim() || '#' }
         : undefined;
 
+      const combinedDescription = entryTitle.trim()
+        ? `${entryTitle.trim()}${description.trim() ? ` — ${description.trim()}` : ''}`
+        : description.trim();
+
       const { error: appError } = await submitApplication({
         contestId: contest.id,
-        photos: finalPhotos,
-        description: description.trim(),
+        photos: photos.slice(0, MAX_PHOTOS_PER_ENTRY).map((p) => p.url),
+        description: combinedDescription,
         socialLinks,
         sponsor,
         tags,
@@ -157,14 +189,17 @@ export default function ApplyClient({ id: propId }: { id?: string }) {
       } else {
         setFormNotice({
           type: 'success',
-          message: 'Your entry has been submitted and registered successfully.',
+          message: 'Your entry has been registered successfully.',
         });
         setTimeout(() => {
           router.push(`/contest/${contest.id}`);
-        }, 1200);
+        }, 1000);
       }
-    } catch (err: any) {
-      setFormNotice({ type: 'error', message: err.message || 'Failed to submit entry.' });
+    } catch (err: unknown) {
+      setFormNotice({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Failed to submit entry.',
+      });
     } finally {
       setIsSubmitting(false);
     }
@@ -172,14 +207,11 @@ export default function ApplyClient({ id: propId }: { id?: string }) {
 
   if (!isInitialized || loadingContest) {
     return (
-      <div className="min-h-screen bg-bg text-ink">
+      <div className="min-h-screen bg-bg text-ink flex flex-col">
         <PageHeader title="Submit Entry" backHref="/" />
-        <PageShell size="wide">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-            <div className="lg:col-span-7 h-[460px] rounded-2xl bg-surface border border-line animate-pulse" />
-            <div className="lg:col-span-5 h-72 rounded-2xl bg-surface border border-line animate-pulse" />
-          </div>
-        </PageShell>
+        <div className="flex-1 flex items-center justify-center py-24">
+          <LoadingSpinner size="lg" />
+        </div>
       </div>
     );
   }
@@ -206,25 +238,59 @@ export default function ApplyClient({ id: propId }: { id?: string }) {
     );
   }
 
-  const previewCover = filePreview || uploadedPhotos[0] || null;
-  const authorLabel = profile?.display_name || profile?.username || user?.email?.split('@')[0] || 'Creator';
+  const maxSpots = contest.max_participants;
+  const currentCount = contest.participants_count ?? 0;
+  const isCapacityFull = Boolean(maxSpots && maxSpots > 0 && currentCount >= maxSpots);
+  const isRegistrationClosed =
+    contest.status === 'completed' ||
+    contest.status === 'paused' ||
+    (contest.status as string) === 'blocked';
+
+  const previewCover = photos[0]?.url || null;
+  const authorLabel =
+    profile?.display_name || profile?.username || user?.email?.split('@')[0] || 'Creator';
 
   return (
     <div className="min-h-screen bg-bg text-ink font-sans">
       <PageHeader title="Submit Entry" backHref={`/contest/${contest.id}`} />
 
+      <ImageCropUploadModal
+        isOpen={Boolean(cropFile)}
+        file={cropFile}
+        title="Frame entry photo"
+        defaultAspect="4:5"
+        uploadKind="submission"
+        contestId={contest.id}
+        onClose={() => setCropFile(null)}
+        onUploaded={(res) => {
+          setPhotos((prev) =>
+            prev.length < MAX_PHOTOS_PER_ENTRY
+              ? [...prev, { url: res.url, byteSize: res.byteSize }]
+              : prev
+          );
+        }}
+      />
+
       <PageShell size="wide">
         {/* Page Heading */}
-        <div className="mb-6 lg:mb-8">
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-accent">
-            Registration Open · {contest.categories?.name || 'Contest Entry'}
-          </p>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold text-ink mt-1">
-            Enter {contest.title}
-          </h1>
-          <p className="text-sm text-muted mt-1">
-            Upload your photography and story to join the community leaderboard.
-          </p>
+        <div className="mb-6 lg:mb-8 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+          <div>
+            <p className="text-xs font-medium text-accent">
+              {contest.categories?.name || 'Contest Entry'}
+              {maxSpots ? ` · ${currentCount} / ${maxSpots} spots filled` : ''}
+            </p>
+            <h1 className="font-display text-2xl sm:text-3xl font-bold text-ink mt-1">
+              Enter {contest.title}
+            </h1>
+            <p className="text-sm text-muted mt-1">
+              Upload up to {MAX_PHOTOS_PER_ENTRY} framed photographs to join this competition.
+            </p>
+          </div>
+          {contest.prize && (
+            <div className="text-xs text-muted tabular-nums">
+              Prize: <span className="text-accent-soft font-semibold">{contest.prize}</span>
+            </div>
+          )}
         </div>
 
         {!isAuthenticated ? (
@@ -234,13 +300,33 @@ export default function ApplyClient({ id: propId }: { id?: string }) {
             </div>
             <h2 className="font-display text-xl font-bold text-ink">Sign in required</h2>
             <p className="text-sm text-muted leading-relaxed">
-              Sign in with your Google account to register your entry in this contest.
+              Sign in with your account to submit your work to this contest.
             </p>
             <Link
-              href="/auth"
+              href={`/auth?next=${encodeURIComponent(`/apply/${contest.id}`)}`}
               className="inline-flex w-full justify-center py-3 px-6 rounded-xl bg-accent-solid hover:bg-accent-hover text-white font-semibold text-sm transition-colors"
             >
               Sign In
+            </Link>
+          </div>
+        ) : isCapacityFull || isRegistrationClosed ? (
+          <div className="max-w-lg mx-auto rounded-2xl bg-surface border border-line p-8 text-center space-y-4">
+            <div className="w-14 h-14 rounded-2xl bg-surface-2 border border-line flex items-center justify-center text-accent mx-auto">
+              <AlertTriangle size={24} />
+            </div>
+            <h2 className="font-display text-xl font-bold text-ink">
+              {isCapacityFull ? 'All contestant spots are filled' : 'Submissions are closed'}
+            </h2>
+            <p className="text-sm text-muted leading-relaxed">
+              {isCapacityFull
+                ? `This contest reached its limit of ${maxSpots} entries. You can still follow and vote for your favorites.`
+                : 'This contest is no longer accepting new entries.'}
+            </p>
+            <Link
+              href={`/contest/${contest.id}`}
+              className="inline-flex px-6 py-2.5 rounded-xl bg-accent-solid hover:bg-accent-hover text-white font-semibold text-sm transition-colors"
+            >
+              View Contest
             </Link>
           </div>
         ) : (
@@ -262,97 +348,134 @@ export default function ApplyClient({ id: propId }: { id?: string }) {
                 </div>
               )}
 
-              {/* Photo Upload Section */}
+              {/* Photo Upload Section (Strict 4-photo cap) */}
               <div className="space-y-4 pb-6 border-b border-line">
-                <label className={LABEL_CLASS}>Entry Photo(s) *</label>
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-sm font-semibold text-ink">Entry Photos *</label>
+                  <span className="text-xs text-muted tabular-nums">
+                    {photos.length} / {MAX_PHOTOS_PER_ENTRY} photos · WebP ≤ 140 KB each
+                  </span>
+                </div>
 
-                {(filePreview || uploadedPhotos.length > 0) && (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 card-gap">
-                    {filePreview && (
-                      <div className="relative aspect-square rounded-xl overflow-hidden border border-accent bg-bg">
-                        <LazyImage src={filePreview} alt="Uploaded preview" fill className="object-cover" />
-                        <span className="absolute bottom-1.5 left-1.5 bg-scrim text-ink text-[10px] font-semibold px-2 py-0.5 rounded z-10 border border-line">
-                          Uploaded
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedFile(null);
-                            setFilePreview(null);
-                          }}
-                          aria-label="Remove uploaded file"
-                          className="absolute top-1.5 right-1.5 bg-scrim text-ink hover:text-danger w-7 h-7 rounded-full flex items-center justify-center border border-line z-10"
-                        >
-                          <X size={14} />
-                        </button>
-                      </div>
-                    )}
-
-                    {uploadedPhotos.map((url, idx) => (
+                {photos.length > 0 && (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    {photos.map((photo, idx) => (
                       <div
-                        key={idx}
-                        className="relative aspect-square rounded-xl overflow-hidden border border-line bg-bg"
+                        key={`${photo.url}-${idx}`}
+                        className={`relative aspect-[4/5] rounded-xl overflow-hidden border bg-bg ${
+                          idx === 0 ? 'border-accent' : 'border-line'
+                        }`}
                       >
-                        <LazyImage src={url} alt={`Photo ${idx + 1}`} fill className="object-cover" />
+                        <LazyImage
+                          src={photo.url}
+                          alt={`Entry photo ${idx + 1}`}
+                          fill
+                          className="object-cover"
+                        />
+                        {idx === 0 ? (
+                          <span className="absolute bottom-1.5 left-1.5 bg-scrim/90 text-accent-soft text-[10px] font-semibold px-2 py-0.5 rounded z-10 border border-accent/40">
+                            Cover
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleSetCover(idx)}
+                            title="Make cover photo"
+                            className="absolute bottom-1.5 left-1.5 bg-scrim/85 hover:bg-surface-2 text-ink text-[10px] font-medium px-2 py-0.5 rounded z-10 border border-line inline-flex items-center gap-1 transition-colors"
+                          >
+                            <Star size={10} className="text-accent" />
+                            <span>Cover</span>
+                          </button>
+                        )}
+                        {photo.byteSize && (
+                          <span className="absolute top-1.5 left-1.5 bg-scrim/80 text-muted text-[10px] tabular-nums px-1.5 py-0.5 rounded z-10">
+                            {Math.max(1, Math.round(photo.byteSize / 1024))} KB
+                          </span>
+                        )}
                         <button
                           type="button"
                           onClick={() => handleRemovePhoto(idx)}
                           aria-label={`Remove photo ${idx + 1}`}
-                          className="absolute top-1.5 right-1.5 bg-scrim text-ink hover:text-danger w-7 h-7 rounded-full flex items-center justify-center border border-line z-10"
+                          className="absolute top-1.5 right-1.5 bg-scrim/85 text-ink hover:text-danger w-7 h-7 rounded-full flex items-center justify-center border border-line z-10 transition-colors"
                         >
-                          <X size={14} />
+                          <X size={13} />
                         </button>
                       </div>
                     ))}
                   </div>
                 )}
 
-                <div className="flex flex-col sm:flex-row gap-3">
-                  <label className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-surface-2 hover:bg-line border border-line-strong text-ink text-xs font-semibold cursor-pointer transition-colors shrink-0">
-                    <Upload size={15} className="text-accent" />
-                    <span>Upload from device</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={handleFileChange}
-                      className="hidden"
-                    />
-                  </label>
-
-                  <div className="flex flex-1 gap-2">
-                    <input
-                      type="url"
-                      placeholder="Or paste direct image URL (https://...)"
-                      value={photoUrlInput}
-                      onChange={(e) => setPhotoUrlInput(e.target.value)}
-                      className={INPUT_CLASS}
-                    />
+                {remainingSlots > 0 && (
+                  <div className="flex flex-col sm:flex-row gap-2.5">
                     <button
                       type="button"
-                      onClick={handleAddPhotoUrl}
-                      className="px-4 py-3 rounded-xl bg-surface-2 hover:bg-line border border-line text-ink text-xs font-semibold whitespace-nowrap inline-flex items-center gap-1 transition-colors"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-surface-2 hover:bg-line border border-line-strong text-ink text-xs font-semibold cursor-pointer transition-colors shrink-0 whitespace-nowrap"
                     >
-                      <Plus size={14} />
-                      <span>Add</span>
+                      <Upload size={15} className="text-accent" />
+                      <span>Upload &amp; crop photo</span>
                     </button>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      onChange={handleFileSelected}
+                      className="hidden"
+                    />
+
+                    <div className="flex flex-1 gap-2">
+                      <input
+                        type="url"
+                        placeholder="Or paste direct image URL (https://...)"
+                        value={photoUrlInput}
+                        onChange={(e) => setPhotoUrlInput(e.target.value)}
+                        className={INPUT_CLASS}
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddPhotoUrl}
+                        className="px-4 py-3 rounded-xl bg-surface-2 hover:bg-line border border-line text-ink text-xs font-semibold whitespace-nowrap inline-flex items-center gap-1 transition-colors"
+                      >
+                        <Plus size={14} />
+                        <span>Add</span>
+                      </button>
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
 
-              {/* Description */}
-              <div>
-                <label htmlFor="entry-description" className={LABEL_CLASS}>
-                  Entry Title &amp; Story *
-                </label>
-                <textarea
-                  id="entry-description"
-                  placeholder="Share the title, inspiration, camera notes, or story behind your work..."
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  className={`${INPUT_CLASS} resize-none leading-relaxed`}
-                  rows={4}
-                  required
-                />
+              {/* Title & Description */}
+              <div className="space-y-4">
+                <div>
+                  <label htmlFor="entry-title" className={LABEL_CLASS}>
+                    Work Title *
+                  </label>
+                  <input
+                    id="entry-title"
+                    type="text"
+                    required
+                    maxLength={120}
+                    placeholder="e.g. Dusk Over Kyoto Crossing"
+                    value={entryTitle}
+                    onChange={(e) => setEntryTitle(e.target.value)}
+                    className={INPUT_CLASS}
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="entry-description" className={LABEL_CLASS}>
+                    Story &amp; Camera Notes *
+                  </label>
+                  <textarea
+                    id="entry-description"
+                    placeholder="Share the inspiration, location, or gear notes behind your shot..."
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    className={`${INPUT_CLASS} resize-none leading-relaxed`}
+                    rows={4}
+                    required
+                  />
+                </div>
               </div>
 
               {/* Social Links */}
@@ -434,45 +557,48 @@ export default function ApplyClient({ id: propId }: { id?: string }) {
               <div className="pt-4 border-t border-line flex items-center justify-end gap-3">
                 <Link
                   href={`/contest/${contest.id}`}
-                  className="px-5 py-3 rounded-xl bg-surface-2 hover:bg-line text-muted hover:text-ink text-sm font-semibold border border-line transition-colors"
+                  className="px-5 py-3 rounded-xl bg-surface-2 hover:bg-line text-muted hover:text-ink text-sm font-semibold border border-line transition-colors whitespace-nowrap"
                 >
                   Cancel
                 </Link>
                 <button
                   type="submit"
-                  disabled={isSubmitting}
-                  className="px-6 py-3 rounded-xl bg-accent-solid hover:bg-accent-hover disabled:opacity-50 text-white text-sm font-semibold shadow-md transition-all active:scale-[0.99] cursor-pointer"
+                  disabled={isSubmitting || photos.length === 0}
+                  className="px-6 py-3 rounded-xl bg-accent-solid hover:bg-accent-hover disabled:opacity-50 text-white text-sm font-semibold shadow-md transition-all active:scale-[0.99] cursor-pointer whitespace-nowrap"
                 >
                   {isSubmitting ? 'Submitting...' : 'Submit Entry'}
                 </button>
               </div>
             </form>
 
-            {/* Right Sticky: Live Preview & Submission Checklist */}
+            {/* Right Sticky: Live Preview & Guidelines */}
             <aside className="lg:col-span-5 lg-sticky space-y-5">
               <div className="rounded-2xl bg-surface border border-line p-5 space-y-3.5">
-                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted">
-                  Live Entry Preview
-                </p>
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-medium text-muted">Live Voting Card Preview</p>
+                  <span className="text-xs text-faint tabular-nums">
+                    {photos.length}/{MAX_PHOTOS_PER_ENTRY} photos
+                  </span>
+                </div>
 
-                <div className="relative aspect-[4/3] w-full rounded-xl overflow-hidden bg-bg border border-line">
+                <div className="relative aspect-[4/5] w-full rounded-xl overflow-hidden bg-bg border border-line">
                   {previewCover ? (
                     <>
                       <LazyImage src={previewCover} alt="Entry preview" fill className="object-cover" />
-                      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#131110]/85 via-[#131110]/45 to-transparent pt-10 px-4 pb-3.5">
+                      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#131110]/90 via-[#131110]/50 to-transparent pt-12 px-4 pb-4">
                         <p className="font-display text-base font-bold text-ink truncate">
-                          {authorLabel}
+                          {entryTitle.trim() || authorLabel}
                         </p>
-                        <p className="text-xs text-ink/80 line-clamp-1 mt-0.5">
-                          {description.trim() || 'Your caption will appear here'}
+                        <p className="text-xs text-ink/75 line-clamp-2 mt-0.5">
+                          {description.trim() || 'Your story will appear here'}
                         </p>
                       </div>
                     </>
                   ) : (
-                    <div className="w-full h-full flex flex-col items-center justify-center text-faint gap-2 p-6 text-center">
+                    <div className="w-full h-full flex flex-col items-center justify-center text-faint gap-2.5 p-6 text-center">
                       <ImageIcon size={28} strokeWidth={1.6} />
-                      <span className="text-xs text-muted">
-                        Add a photo to preview how your entry appears in voting
+                      <span className="text-xs text-muted max-w-[220px]">
+                        Upload and frame your first photo to preview how voters see your entry
                       </span>
                     </div>
                   )}
@@ -480,16 +606,14 @@ export default function ApplyClient({ id: propId }: { id?: string }) {
               </div>
 
               <div className="rounded-2xl bg-surface border border-line p-5 space-y-2.5">
-                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted">
-                  Before Submitting
-                </p>
+                <p className="text-xs font-medium text-muted">Submission Guidelines</p>
                 {[
-                  'Use high-resolution original photography without watermarks',
-                  'Entries are verified before entering live voting rounds',
-                  'You can track your status anytime in your Profile',
+                  `Up to ${MAX_PHOTOS_PER_ENTRY} original photographs per entry, automatically optimized to crisp WebP`,
+                  'First photo is your voting cover — tap Cover on any photo to reorder',
+                  'Track approval and live standings anytime from your Profile',
                 ].map((tip) => (
                   <div key={tip} className="flex items-start gap-2.5 text-xs sm:text-[13px] text-muted">
-                    <Check size={15} className="text-accent shrink-0 mt-0.5" strokeWidth={2.6} />
+                    <Check size={15} className="text-accent shrink-0 mt-0.5" strokeWidth={2.5} />
                     <span>{tip}</span>
                   </div>
                 ))}

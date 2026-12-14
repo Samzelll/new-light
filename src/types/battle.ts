@@ -30,10 +30,14 @@ export interface BattleItem {
   contestId?: string;
   title: string;
   category: string;
+  status?: string;
+  votingEnd?: string | null;
   timeRemaining?: string;
   tags?: string[];
   isPopular?: boolean;
   sponsorName?: string;
+  myCorner?: BattleCorner | null;
+  totalVotes?: number;
   red: CompetitorDetails;
   green: CompetitorDetails;
 }

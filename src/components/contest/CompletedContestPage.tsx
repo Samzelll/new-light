@@ -3,10 +3,13 @@
 import React, { useState, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import Image from 'next/image';
-import { Trophy, Award, Medal, ChevronRight } from 'lucide-react';
+import Link from 'next/link';
+import { Trophy, Award, Medal, ChevronRight, Share2 } from 'lucide-react';
 import type { Contest } from '@/services/contestService';
 import type { Participant } from '@/services/participantService';
 import { resolveImageUrl, shouldBeUnoptimized } from '@/services/storageService';
+import { LoadingSpinner } from '@/components/common/LoadingSpinner';
+import { useCohesiveImageGroup } from '@/hooks/useCohesiveImageGroup';
 import { PageHeader } from '@/components/layout/PageHeader';
 import type { MainTab } from '@/components/layout/AppHeader';
 import type { ContestParticipantModalProps } from '@/components/contest/ContestParticipantModal';
@@ -152,11 +155,33 @@ export function CompletedContestPage({
   };
 
   // Visual pedestal order: Left = #2 (medium), Center = #1 (tallest/largest), Right = #3 (smallest)
-  const podiumSlots = [
-    secondPlace ? { entry: secondPlace, slot: 2 as const } : null,
-    firstPlace ? { entry: firstPlace, slot: 1 as const } : null,
-    thirdPlace ? { entry: thirdPlace, slot: 3 as const } : null,
-  ].filter(Boolean) as Array<{ entry: (typeof rankedTop10)[number]; slot: 1 | 2 | 3 }>;
+  const podiumSlots = useMemo(
+    () =>
+      [
+        secondPlace ? { entry: secondPlace, slot: 2 as const } : null,
+        firstPlace ? { entry: firstPlace, slot: 1 as const } : null,
+        thirdPlace ? { entry: thirdPlace, slot: 3 as const } : null,
+      ].filter(Boolean) as Array<{ entry: (typeof rankedTop10)[number]; slot: 1 | 2 | 3 }>,
+    [firstPlace, secondPlace, thirdPlace]
+  );
+
+  const podiumPhotoUrls = useMemo(
+    () => podiumSlots.map((slot) => slot.entry.photoUrl),
+    [podiumSlots]
+  );
+  const { ready: podiumReady } = useCohesiveImageGroup(podiumPhotoUrls, {
+    enabled: podiumPhotoUrls.length > 0,
+    timeoutMs: 1400,
+  });
+
+  const restTop10PhotoUrls = useMemo(
+    () => restTop10.map((entry) => entry.photoUrl),
+    [restTop10]
+  );
+  const { ready: restReady } = useCohesiveImageGroup(restTop10PhotoUrls, {
+    enabled: restTop10PhotoUrls.length > 0,
+    timeoutMs: 1400,
+  });
 
   return (
     <div className="min-h-screen bg-bg text-ink font-sans pb-16">
@@ -179,7 +204,7 @@ export function CompletedContestPage({
 
           <div className="lg:col-span-7 rounded-2xl bg-surface border border-line p-4 sm:p-6 space-y-4">
             <div className="flex items-start justify-between gap-3">
-              <p className="text-[11px] sm:text-xs font-semibold uppercase tracking-[0.14em] text-muted pt-1">
+              <p className="text-xs font-medium text-muted pt-1">
                 Completed · {contest.categories?.name || 'Archive'}
               </p>
               <ContestDetailActions
@@ -238,69 +263,87 @@ export function CompletedContestPage({
         {/* ══════════════════════════════════════════════════════════════════ */}
         {podiumSlots.length > 0 && (
           <section className="space-y-5">
-            <div className="flex items-end justify-between border-b border-line pb-3">
+            <div className="flex flex-wrap items-end justify-between gap-3 border-b border-line pb-3">
               <div>
-                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-accent">
-                  Final Results
-                </p>
+                <p className="text-xs font-medium text-accent">Final Results</p>
                 <h2 className="text-xl sm:text-2xl font-bold text-ink font-display mt-0.5">
                   Winners Podium
                 </h2>
               </div>
-              <span className="text-xs text-muted hidden sm:inline">
-                Click any winner to view full resolution
-              </span>
+              <button
+                type="button"
+                onClick={onShare}
+                className="inline-flex items-center gap-1.5 h-10 px-4 rounded-xl bg-surface-2 hover:bg-surface border border-line hover:border-line-strong text-xs font-semibold text-ink transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <Share2 size={14} className="text-accent" />
+                <span>Share Results</span>
+              </button>
             </div>
 
-            <div className="grid grid-cols-3 items-end gap-2 sm:gap-4 lg:gap-6 max-w-5xl mx-auto pt-2">
-              {podiumSlots.map(({ entry, slot }) => {
-                const isFirst = slot === 1;
-                const isSecond = slot === 2;
+            <div className="relative max-w-5xl mx-auto pt-2">
+              {!podiumReady && (
+                <div className="absolute inset-0 z-20 flex items-center justify-center pointer-events-none">
+                  <LoadingSpinner size="md" />
+                </div>
+              )}
+              <div className="grid grid-cols-3 items-end gap-2 sm:gap-4 lg:gap-6">
+                {podiumSlots.map(({ entry, slot }) => {
+                  const isFirst = slot === 1;
+                  const isSecond = slot === 2;
 
-                const frameAspect = isFirst
-                  ? 'aspect-[3/4]'
-                  : isSecond
-                  ? 'aspect-[4/5]'
-                  : 'aspect-square';
+                  const frameAspect = isFirst
+                    ? 'aspect-[3/4]'
+                    : isSecond
+                    ? 'aspect-[4/5]'
+                    : 'aspect-square';
 
-                const pedestalHeight = isFirst
-                  ? 'min-h-[82px] sm:min-h-[108px]'
-                  : isSecond
-                  ? 'min-h-[64px] sm:min-h-[82px]'
-                  : 'min-h-[50px] sm:min-h-[64px]';
+                  const pedestalHeight = isFirst
+                    ? 'min-h-[82px] sm:min-h-[108px]'
+                    : isSecond
+                    ? 'min-h-[64px] sm:min-h-[82px]'
+                    : 'min-h-[50px] sm:min-h-[64px]';
 
-                const rankAccent = isFirst
-                  ? 'bg-accent text-on-accent'
-                  : isSecond
-                  ? 'bg-[#c4cbd4] text-[#131110]'
-                  : 'bg-[#b5845d] text-[#131110]';
+                  const rankAccent = isFirst
+                    ? 'bg-accent text-on-accent'
+                    : isSecond
+                    ? 'bg-[#c4cbd4] text-[#131110]'
+                    : 'bg-[#b5845d] text-[#131110]';
 
-                const cardBorder = isFirst
-                  ? 'border-accent/80 ring-1 ring-accent/35 shadow-[0_18px_40px_-18px_rgba(196,165,116,0.35)]'
-                  : isSecond
-                  ? 'border-line-strong'
-                  : 'border-line';
+                  const cardBorder = isFirst
+                    ? 'border-accent/80 ring-1 ring-accent/35 shadow-[0_18px_40px_-18px_rgba(196,165,116,0.35)]'
+                    : isSecond
+                    ? 'border-line-strong'
+                    : 'border-line';
 
-                return (
-                  <button
-                    key={entry.participant.id}
-                    type="button"
-                    onClick={() => openEntryModal(entry)}
-                    className={`group flex flex-col text-left rounded-2xl overflow-hidden bg-surface border transition-all duration-300 hover:-translate-y-1 cursor-pointer ${cardBorder}`}
-                  >
-                    {/* Photo */}
-                    <div className={`relative w-full ${frameAspect} bg-surface-2 overflow-hidden`}>
-                      <Image
-                        src={entry.photoUrl}
-                        alt={entry.name}
-                        fill
-                        priority={isFirst}
-                        unoptimized={shouldBeUnoptimized(entry.photoUrl)}
-                        sizes="(max-width: 640px) 33vw, 320px"
-                        className="object-cover group-hover:scale-105 transition-transform duration-500"
-                        referrerPolicy="no-referrer"
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/15 pointer-events-none" />
+                  return (
+                    <div
+                      key={entry.participant.id}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => openEntryModal(entry)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          openEntryModal(entry);
+                        }
+                      }}
+                      className={`group flex flex-col text-left rounded-2xl overflow-hidden bg-surface border transition-all duration-300 hover:-translate-y-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 ${cardBorder}`}
+                    >
+                      {/* Photo — all 3 winners reveal cohesively at the exact same moment */}
+                      <div className={`relative w-full ${frameAspect} bg-surface-2 overflow-hidden`}>
+                        <Image
+                          src={entry.photoUrl}
+                          alt={entry.name}
+                          fill
+                          priority={isFirst}
+                          unoptimized={shouldBeUnoptimized(entry.photoUrl)}
+                          sizes="(max-width: 640px) 33vw, 320px"
+                          className={`object-cover group-hover:scale-105 transition-all duration-300 ease-out ${
+                            podiumReady ? 'opacity-100' : 'opacity-0'
+                          }`}
+                          referrerPolicy="no-referrer"
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/15 pointer-events-none" />
 
                       {/* Rank Badge */}
                       <div
@@ -343,9 +386,13 @@ export function CompletedContestPage({
                           {entry.name}
                         </div>
                         {entry.authorHandle && (
-                          <div className="text-[10px] sm:text-xs text-muted truncate mt-0.5">
+                          <Link
+                            href={`/u/${encodeURIComponent(entry.authorHandle.replace(/^@/, ''))}`}
+                            onClick={(e) => e.stopPropagation()}
+                            className="inline-block text-[10px] sm:text-xs text-muted hover:text-accent transition-colors truncate mt-0.5 max-w-full"
+                          >
                             {entry.authorHandle}
-                          </div>
+                          </Link>
                         )}
                       </div>
 
@@ -356,9 +403,10 @@ export function CompletedContestPage({
                         </span>
                       </div>
                     </div>
-                  </button>
-                );
-              })}
+                  </div>
+                  );
+                })}
+              </div>
             </div>
           </section>
         )}
@@ -377,13 +425,20 @@ export function CompletedContestPage({
               </span>
             </div>
 
-            <div className="flex flex-col card-gap">
+            <div className="divide-y divide-line">
               {restTop10.map((entry) => (
-                <button
+                <div
                   key={entry.participant.id}
-                  type="button"
+                  role="button"
+                  tabIndex={0}
                   onClick={() => openEntryModal(entry)}
-                  className="w-full rounded-2xl bg-surface hover:bg-surface-2/80 border border-line hover:border-line-strong p-3 sm:p-3.5 flex items-center gap-3 sm:gap-4 text-left transition-colors group cursor-pointer"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      openEntryModal(entry);
+                    }
+                  }}
+                  className="w-full hover:bg-surface/70 rounded-xl px-2 sm:px-3 py-3 flex items-center gap-3 sm:gap-4 text-left transition-colors group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
                 >
                   {/* Rank Number */}
                   <div className="w-7 text-center shrink-0">
@@ -392,7 +447,7 @@ export function CompletedContestPage({
                     </span>
                   </div>
 
-                  {/* Thumbnail */}
+                  {/* Thumbnail (cohesive reveal across ranks #4–#10) */}
                   <div className="relative w-14 h-14 sm:w-16 sm:h-16 rounded-xl overflow-hidden shrink-0 bg-surface-2 border border-line">
                     <Image
                       src={entry.photoUrl}
@@ -400,7 +455,9 @@ export function CompletedContestPage({
                       fill
                       unoptimized={shouldBeUnoptimized(entry.photoUrl)}
                       sizes="64px"
-                      className="object-cover group-hover:scale-105 transition-transform duration-300"
+                      className={`object-cover group-hover:scale-105 transition-all duration-300 ease-out ${
+                        restReady ? 'opacity-100' : 'opacity-0'
+                      }`}
                       referrerPolicy="no-referrer"
                     />
                   </div>
@@ -411,9 +468,13 @@ export function CompletedContestPage({
                       {entry.name}
                     </div>
                     {entry.authorHandle && (
-                      <div className="text-xs text-muted truncate mt-0.5">
+                      <Link
+                        href={`/u/${encodeURIComponent(entry.authorHandle.replace(/^@/, ''))}`}
+                        onClick={(e) => e.stopPropagation()}
+                        className="inline-block text-xs text-muted hover:text-accent transition-colors truncate mt-0.5 max-w-full"
+                      >
                         {entry.authorHandle}
-                      </div>
+                      </Link>
                     )}
                     <div className="w-full max-w-xs h-1 bg-surface-2 rounded-full overflow-hidden mt-2">
                       <div
@@ -438,7 +499,7 @@ export function CompletedContestPage({
                       className="text-faint group-hover:text-accent group-hover:translate-x-0.5 transition-all hidden sm:block"
                     />
                   </div>
-                </button>
+                </div>
               ))}
             </div>
           </section>

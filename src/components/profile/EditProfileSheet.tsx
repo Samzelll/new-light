@@ -4,6 +4,14 @@ import React, { useState, useEffect, useRef } from 'react';
 import Image from 'next/image';
 import { X, User, AlertTriangle } from 'lucide-react';
 import { resolveImageUrl, shouldBeUnoptimized } from '@/services/storageService';
+import { ImageCropUploadModal } from '@/components/common/ImageCropUploadModal';
+
+export interface EditProfileSavePayload {
+  displayName: string;
+  bio: string;
+  showParticipations: boolean;
+  avatarFile?: File | null;
+}
 
 export interface EditProfileSheetProps {
   isOpen: boolean;
@@ -14,11 +22,9 @@ export interface EditProfileSheetProps {
     showParticipations: boolean;
     avatarUrl?: string | null;
   };
-  onSave: (data: { displayName: string; bio: string; showParticipations: boolean }) => Promise<void>;
-  onAvatarUpload: (file: File) => Promise<void>;
+  onSave: (data: EditProfileSavePayload) => Promise<{ error?: string | null } | void>;
   onLogout: () => void;
   isSaving?: boolean;
-  isUploading?: boolean;
 }
 
 export function EditProfileSheet({
@@ -26,29 +32,67 @@ export function EditProfileSheet({
   onClose,
   initialData,
   onSave,
-  onAvatarUpload,
   onLogout,
   isSaving = false,
-  isUploading = false,
 }: EditProfileSheetProps) {
   const [displayName, setDisplayName] = useState(initialData.displayName || '');
   const [bio, setBio] = useState(initialData.bio || '');
   const [showParticipations, setShowParticipations] = useState(initialData.showParticipations ?? true);
+  const [pendingAvatarFile, setPendingAvatarFile] = useState<File | null>(null);
+  const [pendingAvatarPreview, setPendingAvatarPreview] = useState<string | null>(null);
+  const [cropSourceFile, setCropSourceFile] = useState<File | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const wasOpenRef = useRef(false);
+
+  const clearPendingAvatar = () => {
+    setPendingAvatarPreview((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+    setPendingAvatarFile(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
 
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && !wasOpenRef.current) {
       setDisplayName(initialData.displayName || '');
       setBio(initialData.bio || '');
       setShowParticipations(initialData.showParticipations ?? true);
+      setSaveError(null);
       setShowLogoutConfirm(false);
+      setCropSourceFile(null);
+      setPendingAvatarFile(null);
+      setPendingAvatarPreview((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return null;
+      });
+    } else if (!isOpen && wasOpenRef.current) {
+      setCropSourceFile(null);
+      setPendingAvatarFile(null);
+      setPendingAvatarPreview((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return null;
+      });
     }
+    wasOpenRef.current = isOpen;
   }, [isOpen, initialData]);
 
+  useEffect(() => {
+    return () => {
+      if (pendingAvatarPreview) {
+        URL.revokeObjectURL(pendingAvatarPreview);
+      }
+    };
+  }, [pendingAvatarPreview]);
+
   const hasChanged =
+    Boolean(pendingAvatarFile) ||
     displayName.trim() !== (initialData.displayName || '').trim() ||
     bio.trim() !== (initialData.bio || '').trim() ||
     showParticipations !== (initialData.showParticipations ?? true);
@@ -57,7 +101,7 @@ export function EditProfileSheet({
     if (!isOpen) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !isSaving) {
         e.preventDefault();
         if (showLogoutConfirm) {
           setShowLogoutConfirm(false);
@@ -75,34 +119,73 @@ export function EditProfileSheet({
       window.removeEventListener('keydown', handleKeyDown);
       document.body.style.overflow = originalOverflow;
     };
-  }, [isOpen, showLogoutConfirm, onClose]);
+  }, [isOpen, isSaving, showLogoutConfirm, onClose]);
 
   if (!isOpen) return null;
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      await onAvatarUpload(file);
+    e.target.value = '';
+    if (!file) return;
+
+    if (!file.type.startsWith('image/')) {
+      setSaveError('Please select a valid image file.');
+      return;
     }
+
+    setSaveError(null);
+    setCropSourceFile(file);
+  };
+
+  const handleAvatarCropped = ({ file }: { file: File }) => {
+    const previewUrl = URL.createObjectURL(file);
+    setPendingAvatarPreview((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return previewUrl;
+    });
+    setPendingAvatarFile(file);
+    setCropSourceFile(null);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!hasChanged || isSaving) return;
 
-    await onSave({
+    setSaveError(null);
+    const result = await onSave({
       displayName: displayName.trim(),
       bio: bio.trim(),
       showParticipations,
+      avatarFile: pendingAvatarFile,
     });
+
+    if (result && result.error) {
+      setSaveError(result.error);
+      return;
+    }
+
+    clearPendingAvatar();
     onClose();
   };
 
   const handleConfirmLogout = () => {
     setShowLogoutConfirm(false);
+    clearPendingAvatar();
     onClose();
     onLogout();
   };
+
+  const resolvedSavedAvatar = initialData.avatarUrl
+    ? resolveImageUrl(initialData.avatarUrl, 'avatars')
+    : null;
+  const displayedAvatar = pendingAvatarPreview || resolvedSavedAvatar;
+  const isValidAvatar =
+    Boolean(displayedAvatar) &&
+    (displayedAvatar!.startsWith('blob:') ||
+      displayedAvatar!.startsWith('http://') ||
+      displayedAvatar!.startsWith('https://') ||
+      displayedAvatar!.startsWith('data:') ||
+      displayedAvatar!.startsWith('/'));
 
   return (
     <div
@@ -112,7 +195,7 @@ export function EditProfileSheet({
       aria-labelledby="edit-profile-title"
       className="fixed inset-0 z-50 bg-bg md:bg-scrim md:backdrop-blur-xs text-ink flex flex-col items-center md:justify-center md:p-4 overflow-y-auto animate-fade-in"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget && !isSaving) onClose();
       }}
     >
       {/* Full-screen on mobile, crisp centered modal card on desktop */}
@@ -125,8 +208,9 @@ export function EditProfileSheet({
             <button
               type="button"
               onClick={onClose}
+              disabled={isSaving}
               aria-label="Close"
-              className="w-9 h-9 rounded-full bg-surface-2 border border-line text-muted hover:text-ink flex items-center justify-center transition-colors"
+              className="w-9 h-9 rounded-full bg-surface-2 border border-line text-muted hover:text-ink flex items-center justify-center transition-colors disabled:opacity-50"
             >
               <X size={18} strokeWidth={2.2} />
             </button>
@@ -134,48 +218,61 @@ export function EditProfileSheet({
 
           {/* Avatar Block */}
           <div className="flex flex-col items-center mb-6">
-            <div className="relative w-20 h-20 rounded-full ring-2 ring-accent ring-offset-2 ring-offset-bg overflow-hidden bg-surface-2 flex items-center justify-center shadow-md">
-              {(() => {
-                const resolved = initialData.avatarUrl
-                  ? resolveImageUrl(initialData.avatarUrl, 'avatars')
-                  : null;
-                const isValid =
-                  resolved &&
-                  (resolved.startsWith('http://') ||
-                    resolved.startsWith('https://') ||
-                    resolved.startsWith('data:') ||
-                    resolved.startsWith('/'));
-                return isValid ? (
-                  <Image
-                    src={resolved}
-                    alt={displayName || 'Avatar'}
-                    fill
-                    unoptimized={shouldBeUnoptimized(resolved)}
-                    className="object-cover"
-                    referrerPolicy="no-referrer"
-                  />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center bg-surface-2 text-accent">
-                    <User size={42} strokeWidth={2} className="translate-y-1" />
-                  </div>
-                );
-              })()}
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={isSaving}
+              aria-label="Choose profile photo"
+              className="relative w-20 h-20 rounded-full ring-2 ring-accent ring-offset-2 ring-offset-bg overflow-hidden bg-surface-2 flex items-center justify-center shadow-md cursor-pointer group disabled:cursor-not-allowed"
+            >
+              {isValidAvatar && displayedAvatar ? (
+                <Image
+                  src={displayedAvatar}
+                  alt={displayName || 'Avatar'}
+                  fill
+                  unoptimized={displayedAvatar.startsWith('blob:') || shouldBeUnoptimized(displayedAvatar)}
+                  className="object-cover"
+                  referrerPolicy="no-referrer"
+                />
+              ) : (
+                <div className="w-full h-full flex items-center justify-center bg-surface-2 text-accent">
+                  <User size={42} strokeWidth={2} className="translate-y-1" />
+                </div>
+              )}
 
-              {isUploading && (
+              {isSaving && pendingAvatarFile && (
                 <div className="absolute inset-0 bg-black/70 flex items-center justify-center text-xs font-bold text-ink">
                   ...
                 </div>
               )}
+            </button>
+
+            <div className="flex items-center gap-3 mt-2.5">
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={isSaving}
+                className="text-accent hover:text-accent-soft font-semibold text-sm transition-colors rounded px-2 py-0.5 cursor-pointer disabled:opacity-50"
+              >
+                {pendingAvatarFile ? 'Choose another' : 'Change photo'}
+              </button>
+
+              {pendingAvatarFile && !isSaving && (
+                <button
+                  type="button"
+                  onClick={clearPendingAvatar}
+                  className="text-muted hover:text-ink text-xs font-medium transition-colors rounded px-1.5 py-0.5 cursor-pointer"
+                >
+                  Revert
+                </button>
+              )}
             </div>
 
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={isUploading}
-              className="text-accent hover:text-accent-soft font-semibold text-sm mt-2.5 transition-colors rounded px-2 py-0.5 cursor-pointer"
-            >
-              {isUploading ? 'Uploading...' : 'Change photo'}
-            </button>
+            {pendingAvatarFile && (
+              <p className="text-[11px] text-muted mt-1">
+                New photo will be saved when you tap Save Changes
+              </p>
+            )}
 
             <input
               ref={fileInputRef}
@@ -190,7 +287,7 @@ export function EditProfileSheet({
             <div>
               <label
                 htmlFor="field-display-name"
-                className="block text-faint uppercase text-[11px] font-semibold tracking-wider mb-1.5"
+                className="block text-muted text-xs font-medium mb-1.5"
               >
                 Name
               </label>
@@ -209,11 +306,11 @@ export function EditProfileSheet({
               <div className="flex items-center justify-between mb-1.5">
                 <label
                   htmlFor="field-bio"
-                  className="text-faint uppercase text-[11px] font-semibold tracking-wider"
+                  className="text-muted text-xs font-medium"
                 >
                   Bio
                 </label>
-                <span className="text-xs font-medium text-muted tabular-nums">
+                <span className="text-xs font-medium text-faint tabular-nums">
                   {bio.length} / 120
                 </span>
               </div>
@@ -259,6 +356,12 @@ export function EditProfileSheet({
                 />
               </button>
             </div>
+
+            {saveError && (
+              <p className="text-xs text-danger font-medium px-1" role="alert">
+                {saveError}
+              </p>
+            )}
           </form>
         </div>
 
@@ -273,13 +376,14 @@ export function EditProfileSheet({
                 : 'bg-surface-2 text-faint cursor-not-allowed border border-line'
             }`}
           >
-            {isSaving ? 'Saving...' : 'Save Changes'}
+            {isSaving ? (pendingAvatarFile ? 'Uploading & Saving...' : 'Saving...') : 'Save Changes'}
           </button>
 
           <button
             type="button"
             onClick={() => setShowLogoutConfirm(true)}
-            className="text-muted hover:text-danger text-sm font-semibold py-2 transition-colors cursor-pointer rounded px-3"
+            disabled={isSaving}
+            className="text-muted hover:text-danger text-sm font-semibold py-2 transition-colors cursor-pointer rounded px-3 disabled:opacity-50"
           >
             Sign Out
           </button>
@@ -325,6 +429,18 @@ export function EditProfileSheet({
           </div>
         </div>
       )}
+      <ImageCropUploadModal
+        isOpen={Boolean(cropSourceFile)}
+        file={cropSourceFile}
+        title="Crop profile photo"
+        defaultAspect="1:1"
+        lockAspect
+        circularGuide
+        deferUpload
+        uploadKind="avatar"
+        onClose={() => setCropSourceFile(null)}
+        onCropped={handleAvatarCropped}
+      />
     </div>
   );
 }

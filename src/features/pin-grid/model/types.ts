@@ -10,6 +10,7 @@ export interface PinItem {
   blurDataURL?: string;
   dominantColor?: string;
   subtitle?: string;
+  metaLine?: string;
   tag?: string;
   badge?: string;
   badgeColor?: 'accent' | 'muted' | 'danger' | 'surface';

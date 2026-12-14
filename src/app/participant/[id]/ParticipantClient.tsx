@@ -8,6 +8,7 @@ import { getParticipantById } from '@/services/participantService';
 import { getStageResultsForParticipant } from '@/services/groupService';
 import { formatPercentage } from '@/utils/formatters';
 import { SwipeablePhotoGallery } from '@/components/common/SwipeablePhotoGallery';
+import { LoadingSpinner } from '@/components/common/LoadingSpinner';
 import { ContestParticipantModal } from '@/components/contest/ContestParticipantModal';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { PageShell } from '@/components/navigation/PageShell';
@@ -67,14 +68,11 @@ export default function ParticipantPageClient({ params }: { params?: { id?: stri
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-bg text-ink">
+      <div className="min-h-screen bg-bg text-ink flex flex-col">
         <PageHeader title="Entry" backHref="/" />
-        <PageShell size="wide">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8">
-            <div className="lg:col-span-7 h-80 sm:h-[480px] rounded-2xl bg-surface animate-pulse border border-line" />
-            <div className="lg:col-span-5 h-56 rounded-2xl bg-surface animate-pulse border border-line" />
-          </div>
-        </PageShell>
+        <div className="flex-1 flex items-center justify-center py-24">
+          <LoadingSpinner size="lg" />
+        </div>
       </div>
     );
   }

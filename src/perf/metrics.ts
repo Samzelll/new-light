@@ -7,31 +7,9 @@ const sampled = typeof window !== 'undefined' && Math.random() < SAMPLE_RATE;
 
 type Extra = Record<string, string | number | boolean>;
 
-function send(name: string, value: number, extra: Extra = {}): void {
-  if (typeof window === 'undefined') return;
-  const payload = {
-    name,
-    value: Math.round(value * 100) / 100,
-    profile: getProfile(),
-    path: typeof location !== 'undefined' ? location.pathname : '/',
-    ...extra,
-  };
-
-  if (process.env.NODE_ENV !== 'production') {
-    // console.debug('[perf]', payload);
-  }
-  if (!sampled || process.env.NODE_ENV !== 'production') return;
-
-  const body = JSON.stringify(payload);
-  const ok = navigator.sendBeacon?.('/api/perf', new Blob([body], { type: 'application/json' }));
-  if (!ok) {
-    fetch('/api/perf', {
-      method: 'POST',
-      body,
-      keepalive: true,
-      headers: { 'content-type': 'application/json' },
-    }).catch(() => {});
-  }
+function send(_name: string, _value: number, _extra: Extra = {}): void {
+  // Telemetry beacons intentionally disabled in v1 to preserve free-tier request quotas.
+  return;
 }
 
 export function initWebVitals(): void {

@@ -3,10 +3,9 @@
 import { useEffect, ReactNode } from 'react';
 import { useDispatch } from 'react-redux';
 import { onAuthStateChanged } from 'firebase/auth';
-import { auth, testConnection } from '@/lib/firebase';
+import { auth, getDevAuthSession, testConnection } from '@/lib/firebase';
 import { setAuth, clearAuth, setInitialized } from '@/features/auth/authSlice';
 import { ensureProfileExists } from '@/services/profileService';
-import { ensureSeedDataInFirestore } from '@/services/seedData';
 import { resolveImageUrl } from '@/services/storageService';
 import type { Profile as AuthProfile } from '@/features/contests/types';
 
@@ -21,7 +20,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       if (!firebaseUser) {
         if (isMounted) {
-          dispatch(clearAuth());
+          // Do not wipe an active in-memory dev test session when Firebase has no user
+          if (!getDevAuthSession()) {
+            dispatch(clearAuth());
+          }
           dispatch(setInitialized());
         }
         return;
@@ -34,10 +36,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           firebaseUser.displayName,
           firebaseUser.photoURL
         );
-
-        if (profile.role === 'admin') {
-          ensureSeedDataInFirestore().catch(() => {});
-        }
 
         if (isMounted) {
           const resolvedProfile: AuthProfile = {

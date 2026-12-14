@@ -1,36 +1,29 @@
 "use client";
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
-import { LazyImage } from '@/components/common/LazyImage';
+import { LoadingSpinner } from '@/components/common/LoadingSpinner';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { PageShell } from '@/components/navigation/PageShell';
+import { ImageCropUploadModal, type CropAspectKey } from '@/components/common/ImageCropUploadModal';
+import { ContestPreviewCard } from '@/components/create/ContestPreviewCard';
 import {
   Swords,
   Trophy,
+  Flame,
+  Crown,
   Upload,
-  Image as ImageIcon,
   AlertCircle,
   Link as LinkIcon,
-  AtSign,
-  Camera,
-  CheckCircle2,
-  Type,
   Lock,
-  ArrowRight,
-  ArrowLeft,
+  ChevronDown,
+  type LucideIcon,
 } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { createContest, getCategories } from '@/services/contestService';
 import { addBattleParticipants } from '@/services/participantService';
-import { uploadContestCover, uploadSubmissionPhoto } from '@/services/storageService';
-import {
-  canViewHiddenAnalyticsTags,
-} from '@/constants/permissions';
-import {
-  logAdminAction,
-  saveContestAnalyticsMeta,
-} from '@/services/analyticsService';
+import { canViewHiddenAnalyticsTags } from '@/constants/permissions';
+import { saveContestAnalyticsMeta } from '@/services/analyticsService';
 import {
   ANALYTICS_DOMAIN_LABELS,
   CONTEST_PURPOSE_LABELS,
@@ -47,55 +40,90 @@ interface CategoryItem {
 const INPUT_CLASS =
   'w-full rounded-xl bg-bg border border-line px-4 py-3 text-sm text-ink placeholder:text-faint focus:outline-none focus:border-accent transition-colors';
 
-const LABEL_CLASS =
-  'block text-xs font-semibold uppercase tracking-wider text-muted mb-1.5';
+const LABEL_CLASS = 'block text-xs font-medium text-muted mb-1.5';
+
+const FORMAT_OPTIONS: Array<{
+  id: ContestType;
+  label: string;
+  sub: string;
+  icon: LucideIcon;
+}> = [
+  { id: 'battle', label: '1v1 Battle', sub: 'Two photos head-to-head', icon: Swords },
+  { id: 'standard', label: 'Tournament', sub: 'Multi-round groups', icon: Trophy },
+  { id: 'race', label: 'Live Race', sub: 'Open leaderboard', icon: Flame },
+  { id: 'eternal', label: 'Hall of Fame', sub: 'Evergreen ranking', icon: Crown },
+];
 
 const SIDE_A_SAMPLES = [
   { label: 'Night Court', url: '/img/contests/tennis_court.jpg' },
   { label: 'Design Study', url: '/img/contests/design_ideas.jpg' },
-  { label: 'Tennis Balls', url: '/img/contests/tennis_balls.jpg' },
 ];
 
 const SIDE_B_SAMPLES = [
   { label: 'Writer Desk', url: '/img/contests/writer_pen.jpg' },
   { label: 'Tennis Balls', url: '/img/contests/tennis_balls.jpg' },
-  { label: 'Night Court', url: '/img/contests/tennis_court.jpg' },
 ];
+
+function toDatetimeLocalValue(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(
+    date.getHours()
+  )}:${pad(date.getMinutes())}`;
+}
 
 export default function CreateContestPage() {
   const router = useRouter();
-  const { user, profile, isAuthenticated, isInitialized } = useAuth();
+  const { profile, isAuthenticated, isInitialized } = useAuth();
   const canConfigureDevAnalytics = canViewHiddenAnalyticsTags(profile?.role);
 
-  const [selectedFormat, setSelectedFormat] = useState<'battle' | 'standard'>('battle');
-
+  const [selectedFormat, setSelectedFormat] = useState<ContestType>('battle');
   const [categories, setCategories] = useState<CategoryItem[]>([]);
   const [categoryId, setCategoryId] = useState('');
+  const [moreOptionsOpen, setMoreOptionsOpen] = useState(false);
 
+  // Core metadata
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [rules, setRules] = useState('');
+  const [prize, setPrize] = useState('');
+  const [tagsInput, setTagsInput] = useState('');
   const [coverUrl, setCoverUrl] = useState('');
   const [publishImmediately, setPublishImmediately] = useState(true);
 
+  // Scheduling
+  const [registrationEnd, setRegistrationEnd] = useState(() => {
+    const d = new Date(Date.now() + 7 * 24 * 3600_000);
+    return toDatetimeLocalValue(d);
+  });
+  const [votingEnd, setVotingEnd] = useState(() => {
+    const d = new Date(Date.now() + 14 * 24 * 3600_000);
+    return toDatetimeLocalValue(d);
+  });
+
+  // 1v1 Battle contenders
   const [redName, setRedName] = useState('');
   const [redAuthor, setRedAuthor] = useState('');
-  const [redPhoto, setRedPhoto] = useState('/img/contests/tennis_court.jpg');
+  const [redPhoto, setRedPhoto] = useState('');
 
   const [greenName, setGreenName] = useState('');
   const [greenAuthor, setGreenAuthor] = useState('');
-  const [greenPhoto, setGreenPhoto] = useState('/img/contests/design_ideas.jpg');
+  const [greenPhoto, setGreenPhoto] = useState('');
 
-  // Swiss System config (Standard multi-round contests only, groups of 4)
+  // Multi-entry format settings
   const [groupSize, setGroupSize] = useState(4);
   const [swissEnabled, setSwissEnabled] = useState(true);
   const [swissRoundsTotal, setSwissRoundsTotal] = useState(3);
-  const [maxParticipants, setMaxParticipants] = useState<number | ''>(48);
-  const [standardStatus, setStandardStatus] = useState<ContestStatus>('registration');
-  const [standardStep, setStandardStep] = useState<1 | 2>(1);
+  const [maxParticipants, setMaxParticipants] = useState<number | ''>(32);
+  const [initialStatus, setInitialStatus] = useState<ContestStatus>('registration');
+
+  // Cropper modal state
+  const [cropTarget, setCropTarget] = useState<'cover' | 'red' | 'green' | null>(null);
+  const [cropFile, setCropFile] = useState<File | null>(null);
+  const coverInputRef = useRef<HTMLInputElement | null>(null);
+  const redInputRef = useRef<HTMLInputElement | null>(null);
+  const greenInputRef = useRef<HTMLInputElement | null>(null);
 
   // Developer/Admin Hidden Analytics Classification
-  const [devAnalyticsOpen, setDevAnalyticsOpen] = useState(false);
   const [purpose, setPurpose] = useState<ContestPurpose>('community_battle');
   const [analyticsEnabled, setAnalyticsEnabled] = useState(false);
   const [analyticsDomain, setAnalyticsDomain] = useState<AnalyticsDomain>('food_beverage');
@@ -118,30 +146,24 @@ export default function CreateContestPage() {
     loadCats();
   }, []);
 
-  const handleFileUpload = async (
+  const openCropper = (
     e: React.ChangeEvent<HTMLInputElement>,
     target: 'cover' | 'red' | 'green'
   ) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    const res =
-      target === 'cover'
-        ? await uploadContestCover('new', file)
-        : await uploadSubmissionPhoto('new', target, 0, file);
-    if (res.path) {
-      if (target === 'cover') setCoverUrl(res.path);
-      if (target === 'red') setRedPhoto(res.path);
-      if (target === 'green') setGreenPhoto(res.path);
-    } else if (res.error) {
-      setFormNotice({ type: 'error', message: res.error });
-    }
+    setCropTarget(target);
+    setCropFile(file);
   };
+
+  const cropDefaultAspect: CropAspectKey = cropTarget === 'cover' ? '16:9' : '4:5';
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
     if (!isAuthenticated) {
-      setFormNotice({ type: 'error', message: 'You must be signed in to create a contest or battle.' });
+      setFormNotice({ type: 'error', message: 'Sign in to create a contest.' });
       return;
     }
 
@@ -152,133 +174,132 @@ export default function CreateContestPage() {
 
     if (selectedFormat === 'battle') {
       if (!redName.trim() || !redPhoto.trim()) {
-        setFormNotice({ type: 'error', message: 'Please provide Challenger 1 name and photo.' });
+        setFormNotice({ type: 'error', message: 'Add a title and photo for Side A.' });
         return;
       }
       if (!greenName.trim() || !greenPhoto.trim()) {
-        setFormNotice({ type: 'error', message: 'Please provide Challenger 2 name and photo.' });
+        setFormNotice({ type: 'error', message: 'Add a title and photo for Side B.' });
         return;
       }
-    }
-
-    if (selectedFormat === 'standard' && standardStep === 1) {
-      setStandardStep(2);
-      return;
     }
 
     setIsLoading(true);
     setFormNotice(null);
 
     try {
-      const finalType: ContestType = selectedFormat === 'battle' ? 'battle' : 'standard';
-      const finalStatus: ContestStatus =
-        selectedFormat === 'battle'
-          ? publishImmediately
-            ? 'active'
-            : 'draft'
-          : standardStatus;
+      const isBattle = selectedFormat === 'battle';
+      const isEternal = selectedFormat === 'eternal';
+
+      const finalStatus: ContestStatus = isBattle
+        ? publishImmediately
+          ? 'active'
+          : 'draft'
+        : isEternal
+        ? 'active'
+        : initialStatus;
+
+      const parsedTags = tagsInput
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean)
+        .slice(0, 8);
+
+      const analyticsMeta =
+        canConfigureDevAnalytics &&
+        (analyticsEnabled || purpose !== 'community_battle' || hiddenDevTagsInput.trim())
+          ? {
+              purpose,
+              analytics_enabled: analyticsEnabled,
+              analytics_domain: analyticsEnabled ? analyticsDomain : null,
+              signal_dimension: analyticsEnabled ? signalDimension.trim() || null : null,
+              hidden_dev_tags: hiddenDevTagsInput
+                .split(',')
+                .map((t) => t.trim().toLowerCase())
+                .filter(Boolean),
+              side_a_trait: isBattle ? sideATrait.trim() || null : null,
+              side_b_trait: isBattle ? sideBTrait.trim() || null : null,
+            }
+          : undefined;
 
       const { data, error } = await createContest({
         title: title.trim(),
         description: description.trim() || undefined,
         rules: rules.trim() || undefined,
-        category_id: selectedFormat === 'battle' ? undefined : categoryId || undefined,
-        type: finalType,
+        prize: prize.trim() || undefined,
+        tags: parsedTags,
+        category_id: categoryId || undefined,
+        type: selectedFormat,
         status: finalStatus,
-        cover_url: coverUrl.trim() || (selectedFormat === 'battle' ? redPhoto : undefined),
-        group_size: selectedFormat === 'battle' ? 2 : swissEnabled ? 4 : groupSize,
+        cover_url: coverUrl.trim() || (isBattle ? redPhoto.trim() : undefined),
+        group_size: isBattle ? 2 : selectedFormat === 'standard' && swissEnabled ? 4 : groupSize,
         swiss_enabled: selectedFormat === 'standard' ? swissEnabled : false,
-        swiss_rounds_total: selectedFormat === 'standard' && swissEnabled ? swissRoundsTotal : undefined,
-        max_participants:
-          selectedFormat === 'battle'
-            ? 2
-            : maxParticipants === ''
-            ? undefined
-            : Number(maxParticipants),
+        swiss_rounds_total:
+          selectedFormat === 'standard' && swissEnabled ? swissRoundsTotal : undefined,
+        max_participants: isBattle
+          ? 2
+          : maxParticipants === ''
+          ? null
+          : Number(maxParticipants),
+        registration_end:
+          !isBattle && !isEternal && registrationEnd
+            ? new Date(registrationEnd).toISOString()
+            : undefined,
+        voting_end:
+          !isEternal && votingEnd ? new Date(votingEnd).toISOString() : undefined,
+        analytics_meta: analyticsMeta,
       });
 
-      if (error) {
-        setFormNotice({ type: 'error', message: error });
+      if (error || !data) {
+        setFormNotice({ type: 'error', message: error || 'Failed to create contest.' });
         setIsLoading(false);
         return;
       }
 
-      if (data) {
-        if (selectedFormat === 'battle') {
-          const competitors = [
-            {
-              name: redName.trim(),
-              author: redAuthor.trim() || undefined,
-              photoUrl: redPhoto.trim(),
-              description: 'Challenger 1',
-            },
-            {
-              name: greenName.trim(),
-              author: greenAuthor.trim() || undefined,
-              photoUrl: greenPhoto.trim(),
-              description: 'Challenger 2',
-            },
-          ];
-
-          await addBattleParticipants(data.id, competitors);
-        }
-
-        if (canConfigureDevAnalytics && (analyticsEnabled || purpose !== 'community_battle' || hiddenDevTagsInput.trim())) {
-          const parsedTags = hiddenDevTagsInput
-            .split(',')
-            .map((t) => t.trim().toLowerCase())
-            .filter(Boolean);
-          saveContestAnalyticsMeta(data.id, {
-            purpose,
-            analytics_enabled: analyticsEnabled,
-            analytics_domain: analyticsEnabled ? analyticsDomain : null,
-            signal_dimension: analyticsEnabled ? signalDimension.trim() || null : null,
-            hidden_dev_tags: parsedTags,
-            side_a_trait: selectedFormat === 'battle' ? sideATrait.trim() || null : null,
-            side_b_trait: selectedFormat === 'battle' ? sideBTrait.trim() || null : null,
-          });
-          if (user?.id && profile?.role) {
-            logAdminAction({
-              actor_id: user.id,
-              actor_role: profile.role,
-              action: 'create_contest_with_analytics',
-              target_type: 'contest',
-              target_id: data.id,
-              details: {
-                title: data.title,
-                purpose,
-                analyticsEnabled,
-                signalDimension: signalDimension.trim() || null,
-              },
-            });
-          }
-        }
-
-        setFormNotice({
-          type: 'success',
-          message:
-            selectedFormat === 'battle'
-              ? 'Battle created and published. Redirecting to live duel...'
-              : 'Contest created successfully. Redirecting...',
-        });
-
-        setTimeout(() => {
-          router.push(`/contest/${data.id}`);
-        }, 900);
+      if (isBattle) {
+        await addBattleParticipants(data.id, [
+          {
+            name: redName.trim(),
+            author: redAuthor.trim() || undefined,
+            photoUrl: redPhoto.trim(),
+            description: 'Side A Contender',
+          },
+          {
+            name: greenName.trim(),
+            author: greenAuthor.trim() || undefined,
+            photoUrl: greenPhoto.trim(),
+            description: 'Side B Contender',
+          },
+        ]);
       }
-    } catch (err: any) {
-      setFormNotice({ type: 'error', message: err.message || 'Failed to create.' });
+
+      if (analyticsMeta) {
+        saveContestAnalyticsMeta(data.id, analyticsMeta);
+      }
+
+      setFormNotice({
+        type: 'success',
+        message: isBattle ? 'Battle published.' : 'Contest created.',
+      });
+
+      setTimeout(() => {
+        router.push(`/contest/${data.id}`);
+      }, 650);
+    } catch (err: unknown) {
+      setFormNotice({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Failed to create.',
+      });
       setIsLoading(false);
     }
   };
 
   if (!isInitialized) {
     return (
-      <div className="min-h-screen bg-bg text-ink">
+      <div className="min-h-screen bg-bg text-ink flex flex-col">
         <PageHeader title="Create" backHref="/" />
-        <PageShell size="wide">
-          <div className="h-72 rounded-2xl bg-surface border border-line animate-pulse" />
-        </PageShell>
+        <div className="flex-1 flex items-center justify-center py-20">
+          <LoadingSpinner size="lg" />
+        </div>
       </div>
     );
   }
@@ -286,20 +307,20 @@ export default function CreateContestPage() {
   if (!isAuthenticated) {
     return (
       <div className="min-h-screen bg-bg text-ink flex flex-col">
-        <PageHeader title="Create Contest" backHref="/" />
+        <PageHeader title="Create" backHref="/" />
         <PageShell size="narrow" className="flex-1 flex flex-col items-center justify-center py-20 text-center">
           <div className="w-full rounded-2xl bg-surface border border-line p-8 space-y-4">
-            <div className="w-14 h-14 rounded-2xl bg-surface-2 border border-line text-accent flex items-center justify-center mx-auto">
-              <Lock size={24} />
+            <div className="w-12 h-12 rounded-2xl bg-surface-2 border border-line text-accent flex items-center justify-center mx-auto">
+              <Lock size={22} />
             </div>
-            <h2 className="font-display text-xl font-bold text-ink">Sign in Required</h2>
+            <h2 className="font-display text-xl font-bold text-ink">Sign in required</h2>
             <p className="text-sm text-muted leading-relaxed">
-              Sign in with an active account to publish a 1v1 battle or launch a multi-stage contest.
+              Sign in to publish a battle or contest.
             </p>
             <button
               type="button"
-              onClick={() => router.push('/auth')}
-              className="w-full py-3.5 px-6 rounded-xl bg-accent-solid hover:bg-accent-hover text-white font-semibold text-sm shadow-md transition-all"
+              onClick={() => router.push('/auth?next=/create')}
+              className="w-full h-11 px-6 rounded-xl bg-accent-solid hover:bg-accent-hover text-white font-semibold text-sm transition-colors cursor-pointer"
             >
               Sign In
             </button>
@@ -309,791 +330,766 @@ export default function CreateContestPage() {
     );
   }
 
+  const activeCategoryName =
+    categories.find((c) => c.id === categoryId)?.name || 'Photography';
+
+  const optionalSummaryParts: string[] = [];
+  if (selectedFormat !== 'eternal') optionalSummaryParts.push('deadlines');
+  if (prize.trim()) optionalSummaryParts.push('prize');
+  if (tagsInput.trim()) optionalSummaryParts.push('tags');
+  if (selectedFormat !== 'battle') optionalSummaryParts.push('capacity & rules');
+  if (canConfigureDevAnalytics) optionalSummaryParts.push('analytics');
+  const optionalSummary =
+    optionalSummaryParts.length > 0
+      ? optionalSummaryParts.join(', ')
+      : 'deadlines, prize, tags';
+
   return (
     <div className="min-h-screen bg-bg text-ink font-sans">
-      <PageHeader
-        title={selectedFormat === 'battle' ? 'Create 1v1 Battle' : 'Create Contest'}
-        backHref="/"
+      <PageHeader title="Create" backHref="/" />
+
+      <ImageCropUploadModal
+        isOpen={Boolean(cropFile && cropTarget)}
+        file={cropFile}
+        title={
+          cropTarget === 'cover'
+            ? 'Crop cover photo'
+            : cropTarget === 'red'
+            ? 'Crop Side A photo'
+            : 'Crop Side B photo'
+        }
+        defaultAspect={cropDefaultAspect}
+        uploadKind={cropTarget === 'cover' ? 'cover' : 'submission'}
+        contestId="new"
+        onClose={() => {
+          setCropFile(null);
+          setCropTarget(null);
+        }}
+        onUploaded={(res) => {
+          if (cropTarget === 'cover') setCoverUrl(res.url);
+          if (cropTarget === 'red') setRedPhoto(res.url);
+          if (cropTarget === 'green') setGreenPhoto(res.url);
+        }}
       />
 
-      <PageShell size="wide" className="max-w-[1160px] space-y-6">
-        {/* Heading + Format Toggle */}
-        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-accent">
-              Creator Studio
-            </p>
-            <h1 className="font-display text-2xl sm:text-3xl font-bold text-ink mt-1">
-              {selectedFormat === 'battle' ? 'Create 1v1 Photo Battle' : 'Create Tournament Contest'}
-            </h1>
-            <p className="text-sm text-muted mt-1">
-              {selectedFormat === 'battle'
-                ? 'Pair two visuals head-to-head and publish straight into live community voting.'
-                : 'Configure registration, group sizes, and multi-stage tournament rules.'}
-            </p>
-          </div>
+      <PageShell size="wide" className="max-w-[1200px] space-y-6">
+        <header>
+          <h1 className="font-display text-2xl sm:text-3xl font-bold text-ink tracking-tight">
+            New contest
+          </h1>
+        </header>
 
-          <div className="grid grid-cols-2 card-gap lg:w-[360px] shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedFormat('battle');
-                setStandardStep(1);
-              }}
-              className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
-                selectedFormat === 'battle'
-                  ? 'border-accent bg-accent/12 text-ink'
-                  : 'border-line bg-surface text-muted hover:text-ink hover:border-line-strong'
-              }`}
-            >
-              <div className="flex items-center gap-2 font-semibold text-sm text-ink">
-                <Swords size={16} className="text-accent shrink-0" />
-                <span>1v1 Battle</span>
-              </div>
-              <span className="text-[11px] text-muted block mt-0.5">2 photos · Instant</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setSelectedFormat('standard')}
-              className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
-                selectedFormat === 'standard'
-                  ? 'border-accent bg-accent/12 text-ink'
-                  : 'border-line bg-surface text-muted hover:text-ink hover:border-line-strong'
-              }`}
-            >
-              <div className="flex items-center gap-2 font-semibold text-sm text-ink">
-                <Trophy size={16} className="text-accent shrink-0" />
-                <span>Tournament</span>
-              </div>
-              <span className="text-[11px] text-muted block mt-0.5">Groups · Registration</span>
-            </button>
-          </div>
+        {/* Format Selector */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+          {FORMAT_OPTIONS.map((fmt) => {
+            const Icon = fmt.icon;
+            const active = selectedFormat === fmt.id;
+            return (
+              <button
+                key={fmt.id}
+                type="button"
+                onClick={() => setSelectedFormat(fmt.id)}
+                className={`p-3.5 sm:p-4 rounded-2xl border text-left transition-colors cursor-pointer ${
+                  active
+                    ? 'border-accent bg-accent/12 text-ink'
+                    : 'border-line bg-surface text-muted hover:text-ink hover:border-line-strong'
+                }`}
+              >
+                <div className="flex items-center gap-2 font-semibold text-sm text-ink">
+                  <Icon size={15} className="text-accent shrink-0" />
+                  <span className="truncate">{fmt.label}</span>
+                </div>
+                <span className="text-xs text-muted block mt-1">{fmt.sub}</span>
+              </button>
+            );
+          })}
         </div>
 
-        {/* Notification Banner */}
         {formNotice && (
           <div
-            className={`p-4 rounded-xl text-sm font-medium border flex items-center gap-2.5 animate-fade-in ${
+            className={`p-3.5 rounded-xl text-sm font-medium border flex items-center gap-2.5 ${
               formNotice.type === 'error'
                 ? 'bg-danger/10 border-danger/35 text-danger'
                 : 'bg-accent/15 border-accent/40 text-accent-soft'
             }`}
           >
-            <AlertCircle size={18} className="shrink-0" />
+            <AlertCircle size={16} className="shrink-0" />
             <span>{formNotice.message}</span>
           </div>
         )}
 
-        <form onSubmit={onSubmit} className="space-y-6">
-          {selectedFormat === 'battle' ? (
-            <div className="space-y-6 animate-fade-in">
-              {/* 1. General Battle Info */}
-              <section className="p-5 sm:p-6 rounded-2xl bg-surface border border-line space-y-5">
-                <div className="flex items-center justify-between border-b border-line pb-3">
-                  <h2 className="font-display text-base sm:text-lg font-bold text-ink flex items-center gap-2">
-                    <Type size={16} className="text-accent" />
-                    <span>1. Battle Information</span>
-                  </h2>
-                  <span className="text-xs text-muted">Direct head-to-head duel</span>
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+          {/* Left: Form */}
+          <form onSubmit={onSubmit} className="xl:col-span-8 space-y-5">
+            {/* Primary Details Card */}
+            <section className="p-5 sm:p-6 rounded-2xl bg-surface border border-line space-y-5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label htmlFor="c-title" className={LABEL_CLASS}>
+                    Title *
+                  </label>
+                  <input
+                    id="c-title"
+                    type="text"
+                    required
+                    maxLength={160}
+                    placeholder={
+                      selectedFormat === 'battle'
+                        ? 'e.g. Dusk Alleyway vs Midnight Neon'
+                        : 'e.g. Minimalist Architecture 2026'
+                    }
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    className={INPUT_CLASS}
+                  />
                 </div>
 
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                  <div>
-                    <label htmlFor="battle-title-input" className={LABEL_CLASS}>
-                      Battle Title *
-                    </label>
+                <div>
+                  <label htmlFor="c-category" className={LABEL_CLASS}>
+                    Category
+                  </label>
+                  <select
+                    id="c-category"
+                    value={categoryId}
+                    onChange={(e) => setCategoryId(e.target.value)}
+                    className={`${INPUT_CLASS} cursor-pointer`}
+                  >
+                    {categories.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="c-desc" className={LABEL_CLASS}>
+                  Description
+                </label>
+                <textarea
+                  id="c-desc"
+                  rows={2}
+                  placeholder="Theme, mood, or what voters should look for..."
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  className={`${INPUT_CLASS} resize-none`}
+                />
+              </div>
+
+              {selectedFormat !== 'battle' && (
+                <div>
+                  <label className={LABEL_CLASS}>Cover image</label>
+                  <div className="flex flex-col sm:flex-row gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => coverInputRef.current?.click()}
+                      className="h-11 px-4 rounded-xl bg-surface-2 hover:bg-line border border-line text-ink text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors shrink-0 whitespace-nowrap cursor-pointer"
+                    >
+                      <Upload size={14} className="text-accent" />
+                      <span>Upload &amp; crop</span>
+                    </button>
                     <input
-                      id="battle-title-input"
-                      type="text"
-                      required
-                      placeholder="e.g. Night Court vs Warm Geometry"
-                      value={title}
-                      onChange={(e) => setTitle(e.target.value)}
+                      ref={coverInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      className="hidden"
+                      onChange={(e) => openCropper(e, 'cover')}
+                    />
+                    <input
+                      type="url"
+                      placeholder="Or paste image URL"
+                      value={coverUrl}
+                      onChange={(e) => setCoverUrl(e.target.value)}
                       className={INPUT_CLASS}
                     />
                   </div>
-
-                  <div>
-                    <label htmlFor="battle-description-input" className={LABEL_CLASS}>
-                      Description &amp; Context (Optional)
-                    </label>
-                    <input
-                      id="battle-description-input"
-                      type="text"
-                      placeholder="Theme, mood, or camera setup notes..."
-                      value={description}
-                      onChange={(e) => setDescription(e.target.value)}
-                      className={INPUT_CLASS}
-                    />
-                  </div>
                 </div>
-              </section>
+              )}
 
-              {/* 2. Two Competitors Side-by-Side on Desktop */}
-              <section className="space-y-3">
-                <div className="flex items-center justify-between px-0.5">
-                  <h2 className="font-display text-base sm:text-lg font-bold text-ink">
-                    2. The Two Contenders
-                  </h2>
-                  <span className="text-xs text-muted">Side A (Brass) vs Side B (Slate)</span>
-                </div>
-
-                <div className="grid grid-cols-1 lg:grid-cols-2 card-gap">
-                  {/* Side A: Challenger 1 */}
-                  <div className="p-5 sm:p-6 rounded-2xl bg-surface border border-side-a/50 space-y-4">
-                    <div className="flex items-center justify-between border-b border-line pb-3">
-                      <span className="text-sm font-bold text-side-a font-display">
-                        Challenger 1 · Side A
+              {/* Battle Contenders inline inside the main card */}
+              {selectedFormat === 'battle' && (
+                <div className="pt-4 border-t border-line grid grid-cols-1 md:grid-cols-2 gap-5">
+                  {/* Side A */}
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm font-semibold text-side-a font-display">
+                        Side A
                       </span>
-                      <span className="text-xs text-muted">Top / Left Card</span>
+                      <span className="text-xs text-faint">Left / Top</span>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label htmlFor="red-name-input" className={LABEL_CLASS}>
-                          <span className="inline-flex items-center gap-1">
-                            <Camera size={12} className="text-side-a" />
-                            Work Title *
-                          </span>
-                        </label>
-                        <input
-                          id="red-name-input"
-                          type="text"
-                          required
-                          placeholder="e.g. Shinjuku Rain"
-                          value={redName}
-                          onChange={(e) => setRedName(e.target.value)}
-                          className={INPUT_CLASS}
-                        />
-                      </div>
-
-                      <div>
-                        <label htmlFor="red-author-input" className={LABEL_CLASS}>
-                          <span className="inline-flex items-center gap-1">
-                            <AtSign size={12} className="text-side-a" />
-                            Author (Optional)
-                          </span>
-                        </label>
-                        <input
-                          id="red-author-input"
-                          type="text"
-                          placeholder="@creator"
-                          value={redAuthor}
-                          onChange={(e) => setRedAuthor(e.target.value)}
-                          className={INPUT_CLASS}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="space-y-2.5">
-                      <label className={LABEL_CLASS}>
-                        <span className="inline-flex items-center gap-1">
-                          <ImageIcon size={12} className="text-side-a" />
-                          Work Photo *
-                        </span>
+                    <div>
+                      <label htmlFor="red-name" className={LABEL_CLASS}>
+                        Work title *
                       </label>
+                      <input
+                        id="red-name"
+                        type="text"
+                        required
+                        placeholder="e.g. Shinjuku Rain"
+                        value={redName}
+                        onChange={(e) => setRedName(e.target.value)}
+                        className={INPUT_CLASS}
+                      />
+                    </div>
 
-                      <div className="flex flex-col sm:flex-row gap-2">
-                        <label className="px-3.5 py-2.5 rounded-xl bg-surface-2 hover:bg-line border border-line text-ink text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors shrink-0">
+                    <div>
+                      <label htmlFor="red-author" className={LABEL_CLASS}>
+                        Author
+                      </label>
+                      <input
+                        id="red-author"
+                        type="text"
+                        placeholder="@creator"
+                        value={redAuthor}
+                        onChange={(e) => setRedAuthor(e.target.value)}
+                        className={INPUT_CLASS}
+                      />
+                    </div>
+
+                    <div className="space-y-2">
+                      <label className={LABEL_CLASS}>Photo *</label>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => redInputRef.current?.click()}
+                          className="h-11 px-3.5 rounded-xl bg-surface-2 hover:bg-line border border-line text-ink text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer"
+                        >
                           <Upload size={14} className="text-side-a" />
-                          <span>Upload file</span>
-                          <input
-                            type="file"
-                            accept="image/*"
-                            className="hidden"
-                            onChange={(e) => handleFileUpload(e, 'red')}
-                          />
-                        </label>
-
+                          <span>Upload</span>
+                        </button>
+                        <input
+                          ref={redInputRef}
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp"
+                          className="hidden"
+                          onChange={(e) => openCropper(e, 'red')}
+                        />
                         <div className="flex-1 flex items-center rounded-xl bg-bg border border-line px-3 focus-within:border-accent">
-                          <LinkIcon size={14} className="text-muted shrink-0 mr-2" />
+                          <LinkIcon size={13} className="text-muted shrink-0 mr-1.5" />
                           <input
                             type="text"
                             required
-                            placeholder="Photo URL or path"
+                            placeholder="Or paste URL"
                             value={redPhoto}
                             onChange={(e) => setRedPhoto(e.target.value)}
                             className="w-full bg-transparent py-2.5 text-xs text-ink placeholder:text-faint focus:outline-none"
                           />
                         </div>
                       </div>
-
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-[11px] text-faint">Samples:</span>
-                        {SIDE_A_SAMPLES.map((preset) => (
+                      <div className="flex items-center gap-2 flex-wrap text-[11px]">
+                        <span className="text-faint">Sample:</span>
+                        {SIDE_A_SAMPLES.map((p) => (
                           <button
-                            key={preset.label}
+                            key={p.label}
                             type="button"
-                            onClick={() => setRedPhoto(preset.url)}
-                            className="px-2.5 py-1 rounded-lg text-[11px] bg-surface-2 hover:bg-line text-muted hover:text-ink font-medium border border-line transition-colors"
+                            onClick={() => setRedPhoto(p.url)}
+                            className="text-accent hover:text-accent-soft underline underline-offset-2 cursor-pointer"
                           >
-                            {preset.label}
+                            {p.label}
                           </button>
                         ))}
                       </div>
-
-                      {redPhoto && (
-                        <div className="relative w-full h-44 rounded-xl overflow-hidden bg-bg border border-side-a/40 mt-2">
-                          <LazyImage src={redPhoto} alt="Challenger 1 preview" fill className="object-cover" />
-                          <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#131110]/85 via-[#131110]/45 to-transparent pt-8 px-3.5 pb-2.5">
-                            <p className="font-display text-sm font-bold text-ink truncate">
-                              {redName || 'Challenger 1'}
-                            </p>
-                            {redAuthor && <p className="text-xs text-ink/75 truncate">{redAuthor}</p>}
-                          </div>
-                        </div>
-                      )}
                     </div>
                   </div>
 
-                  {/* Side B: Challenger 2 */}
-                  <div className="p-5 sm:p-6 rounded-2xl bg-surface border border-side-b/50 space-y-4">
-                    <div className="flex items-center justify-between border-b border-line pb-3">
-                      <span className="text-sm font-bold text-side-b font-display">
-                        Challenger 2 · Side B
+                  {/* Side B */}
+                  <div className="space-y-3 md:border-l md:border-line md:pl-5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm font-semibold text-side-b font-display">
+                        Side B
                       </span>
-                      <span className="text-xs text-muted">Bottom / Right Card</span>
+                      <span className="text-xs text-faint">Right / Bottom</span>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label htmlFor="green-name-input" className={LABEL_CLASS}>
-                          <span className="inline-flex items-center gap-1">
-                            <Camera size={12} className="text-side-b" />
-                            Work Title *
-                          </span>
-                        </label>
-                        <input
-                          id="green-name-input"
-                          type="text"
-                          required
-                          placeholder="e.g. Neon Crossing"
-                          value={greenName}
-                          onChange={(e) => setGreenName(e.target.value)}
-                          className={INPUT_CLASS}
-                        />
-                      </div>
-
-                      <div>
-                        <label htmlFor="green-author-input" className={LABEL_CLASS}>
-                          <span className="inline-flex items-center gap-1">
-                            <AtSign size={12} className="text-side-b" />
-                            Author (Optional)
-                          </span>
-                        </label>
-                        <input
-                          id="green-author-input"
-                          type="text"
-                          placeholder="@creator"
-                          value={greenAuthor}
-                          onChange={(e) => setGreenAuthor(e.target.value)}
-                          className={INPUT_CLASS}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="space-y-2.5">
-                      <label className={LABEL_CLASS}>
-                        <span className="inline-flex items-center gap-1">
-                          <ImageIcon size={12} className="text-side-b" />
-                          Work Photo *
-                        </span>
+                    <div>
+                      <label htmlFor="green-name" className={LABEL_CLASS}>
+                        Work title *
                       </label>
+                      <input
+                        id="green-name"
+                        type="text"
+                        required
+                        placeholder="e.g. Neon Crossing"
+                        value={greenName}
+                        onChange={(e) => setGreenName(e.target.value)}
+                        className={INPUT_CLASS}
+                      />
+                    </div>
 
-                      <div className="flex flex-col sm:flex-row gap-2">
-                        <label className="px-3.5 py-2.5 rounded-xl bg-surface-2 hover:bg-line border border-line text-ink text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors shrink-0">
+                    <div>
+                      <label htmlFor="green-author" className={LABEL_CLASS}>
+                        Author
+                      </label>
+                      <input
+                        id="green-author"
+                        type="text"
+                        placeholder="@creator"
+                        value={greenAuthor}
+                        onChange={(e) => setGreenAuthor(e.target.value)}
+                        className={INPUT_CLASS}
+                      />
+                    </div>
+
+                    <div className="space-y-2">
+                      <label className={LABEL_CLASS}>Photo *</label>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => greenInputRef.current?.click()}
+                          className="h-11 px-3.5 rounded-xl bg-surface-2 hover:bg-line border border-line text-ink text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer"
+                        >
                           <Upload size={14} className="text-side-b" />
-                          <span>Upload file</span>
-                          <input
-                            type="file"
-                            accept="image/*"
-                            className="hidden"
-                            onChange={(e) => handleFileUpload(e, 'green')}
-                          />
-                        </label>
-
+                          <span>Upload</span>
+                        </button>
+                        <input
+                          ref={greenInputRef}
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp"
+                          className="hidden"
+                          onChange={(e) => openCropper(e, 'green')}
+                        />
                         <div className="flex-1 flex items-center rounded-xl bg-bg border border-line px-3 focus-within:border-accent">
-                          <LinkIcon size={14} className="text-muted shrink-0 mr-2" />
+                          <LinkIcon size={13} className="text-muted shrink-0 mr-1.5" />
                           <input
                             type="text"
                             required
-                            placeholder="Photo URL or path"
+                            placeholder="Or paste URL"
                             value={greenPhoto}
                             onChange={(e) => setGreenPhoto(e.target.value)}
                             className="w-full bg-transparent py-2.5 text-xs text-ink placeholder:text-faint focus:outline-none"
                           />
                         </div>
                       </div>
-
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-[11px] text-faint">Samples:</span>
-                        {SIDE_B_SAMPLES.map((preset) => (
+                      <div className="flex items-center gap-2 flex-wrap text-[11px]">
+                        <span className="text-faint">Sample:</span>
+                        {SIDE_B_SAMPLES.map((p) => (
                           <button
-                            key={preset.label}
+                            key={p.label}
                             type="button"
-                            onClick={() => setGreenPhoto(preset.url)}
-                            className="px-2.5 py-1 rounded-lg text-[11px] bg-surface-2 hover:bg-line text-muted hover:text-ink font-medium border border-line transition-colors"
+                            onClick={() => setGreenPhoto(p.url)}
+                            className="text-accent hover:text-accent-soft underline underline-offset-2 cursor-pointer"
                           >
-                            {preset.label}
+                            {p.label}
                           </button>
                         ))}
                       </div>
-
-                      {greenPhoto && (
-                        <div className="relative w-full h-44 rounded-xl overflow-hidden bg-bg border border-side-b/40 mt-2">
-                          <LazyImage src={greenPhoto} alt="Challenger 2 preview" fill className="object-cover" />
-                          <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#131110]/85 via-[#131110]/45 to-transparent pt-8 px-3.5 pb-2.5">
-                            <p className="font-display text-sm font-bold text-ink truncate">
-                              {greenName || 'Challenger 2'}
-                            </p>
-                            {greenAuthor && <p className="text-xs text-ink/75 truncate">{greenAuthor}</p>}
-                          </div>
-                        </div>
-                      )}
                     </div>
                   </div>
                 </div>
-              </section>
-
-              {/* Developer/Admin Hidden Analytics Classification */}
-              {canConfigureDevAnalytics && (
-                <section className="p-5 sm:p-6 rounded-2xl bg-surface border border-accent/35 space-y-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <h3 className="font-display text-sm sm:text-base font-bold text-ink">
-                        Developer Research &amp; Hidden Analytics Classification
-                      </h3>
-                      <p className="text-xs text-muted mt-0.5">
-                        Strictly invisible to regular users &amp; business partners. Only records signals for opted-in voters.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setDevAnalyticsOpen((prev) => !prev)}
-                      className="px-3.5 py-2 rounded-xl bg-surface-2 border border-line text-xs font-semibold text-accent-soft hover:text-ink shrink-0"
-                    >
-                      {devAnalyticsOpen ? 'Hide' : 'Configure'}
-                    </button>
-                  </div>
-
-                  {devAnalyticsOpen && (
-                    <div className="space-y-4 pt-3 border-t border-line">
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <div>
-                          <label className={LABEL_CLASS}>Contest Purpose</label>
-                          <select
-                            value={purpose}
-                            onChange={(e) => {
-                              const next = e.target.value as ContestPurpose;
-                              setPurpose(next);
-                              if (next === 'research_preference') setAnalyticsEnabled(true);
-                            }}
-                            className={INPUT_CLASS}
-                          >
-                            {Object.entries(CONTEST_PURPOSE_LABELS).map(([k, lbl]) => (
-                              <option key={k} value={k}>
-                                {lbl}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        <div>
-                          <label className={LABEL_CLASS}>Analytics Domain</label>
-                          <select
-                            value={analyticsDomain}
-                            onChange={(e) => setAnalyticsDomain(e.target.value as AnalyticsDomain)}
-                            className={INPUT_CLASS}
-                          >
-                            {Object.entries(ANALYTICS_DOMAIN_LABELS).map(([k, lbl]) => (
-                              <option key={k} value={k}>
-                                {lbl}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      </div>
-
-                      <label className="flex items-center gap-3 cursor-pointer text-sm text-ink font-medium">
-                        <input
-                          type="checkbox"
-                          checked={analyticsEnabled}
-                          onChange={(e) => setAnalyticsEnabled(e.target.checked)}
-                          className="h-4 w-4 accent-[#c9a87c] rounded"
-                        />
-                        <span>Collect consented user preference signals from votes</span>
-                      </label>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <div>
-                          <label className={LABEL_CLASS}>Signal Dimension</label>
-                          <input
-                            type="text"
-                            value={signalDimension}
-                            onChange={(e) => setSignalDimension(e.target.value)}
-                            placeholder="e.g. fast_food_brand"
-                            className={INPUT_CLASS}
-                          />
-                        </div>
-                        <div>
-                          <label className={LABEL_CLASS}>Hidden Dev Tags (comma-separated)</label>
-                          <input
-                            type="text"
-                            value={hiddenDevTagsInput}
-                            onChange={(e) => setHiddenDevTagsInput(e.target.value)}
-                            placeholder="qsr, brand_affinity_q4"
-                            className={INPUT_CLASS}
-                          />
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <div>
-                          <label className={LABEL_CLASS}>Side A Trait Key</label>
-                          <input
-                            type="text"
-                            value={sideATrait}
-                            onChange={(e) => setSideATrait(e.target.value)}
-                            placeholder="e.g. mcdonalds"
-                            className={INPUT_CLASS}
-                          />
-                        </div>
-                        <div>
-                          <label className={LABEL_CLASS}>Side B Trait Key</label>
-                          <input
-                            type="text"
-                            value={sideBTrait}
-                            onChange={(e) => setSideBTrait(e.target.value)}
-                            placeholder="e.g. kfc"
-                            className={INPUT_CLASS}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </section>
               )}
 
-              {/* 3. Publishing Controls + Submit */}
-              <section className="p-5 sm:p-6 rounded-2xl bg-surface border border-line flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                <div className="flex items-start gap-3">
-                  <CheckCircle2 size={18} className="text-accent shrink-0 mt-0.5" />
-                  <div>
-                    <h3 className="text-sm font-semibold text-ink">Publishing Mode</h3>
-                    <p className="text-xs text-muted mt-0.5">
-                      {publishImmediately
-                        ? 'Publishes live immediately so voters can cast ballots right away.'
-                        : 'Saves privately as a draft until you publish it from Studio.'}
-                    </p>
+              {/* Collapsible More Options Disclosure */}
+              <div className="pt-4 border-t border-line">
+                <button
+                  type="button"
+                  onClick={() => setMoreOptionsOpen((v) => !v)}
+                  aria-expanded={moreOptionsOpen}
+                  className="w-full flex items-center justify-between gap-3 py-1 text-left group cursor-pointer"
+                >
+                  <div className="min-w-0">
+                    <span className="text-sm font-semibold text-ink group-hover:text-accent transition-colors">
+                      More options
+                    </span>
+                    <span className="block text-xs text-faint truncate mt-0.5 capitalize">
+                      {optionalSummary}
+                    </span>
                   </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setPublishImmediately(true)}
-                    className={`px-4 py-2.5 rounded-xl text-xs font-semibold transition-colors border ${
-                      publishImmediately
-                        ? 'bg-accent text-on-accent border-accent'
-                        : 'bg-bg text-muted border-line hover:text-ink'
+                  <ChevronDown
+                    size={16}
+                    className={`text-muted shrink-0 transition-transform duration-200 ${
+                      moreOptionsOpen ? 'rotate-180 text-accent' : ''
                     }`}
-                  >
-                    Live Voting Now
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPublishImmediately(false)}
-                    className={`px-4 py-2.5 rounded-xl text-xs font-semibold transition-colors border ${
-                      !publishImmediately
-                        ? 'bg-surface-2 text-ink border-accent/60'
-                        : 'bg-bg text-muted border-line hover:text-ink'
-                    }`}
-                  >
-                    Save as Draft
-                  </button>
+                  />
+                </button>
 
-                  <button
-                    type="submit"
-                    disabled={isLoading}
-                    className="px-6 py-2.5 rounded-xl bg-accent-solid hover:bg-accent-hover disabled:opacity-50 text-white font-semibold text-sm flex items-center gap-2 shadow-md transition-all active:scale-[0.99] cursor-pointer"
-                  >
-                    <Swords size={16} />
-                    <span>{isLoading ? 'Creating...' : 'Publish Battle'}</span>
-                  </button>
-                </div>
-              </section>
-            </div>
-          ) : (
-            /* STANDARD TOURNAMENT CONTEST */
-            <div className="max-w-3xl space-y-6 animate-fade-in">
-              {standardStep === 1 ? (
-                <section className="p-5 sm:p-7 rounded-2xl bg-surface border border-line space-y-5">
-                  <div className="flex items-center justify-between border-b border-line pb-3">
-                    <h2 className="font-display text-base sm:text-lg font-bold text-ink">
-                      1. Tournament Information
-                    </h2>
-                    <span className="text-xs text-muted">Step 1 of 2</span>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label htmlFor="t-title" className={LABEL_CLASS}>
-                        Tournament Title *
-                      </label>
-                      <input
-                        id="t-title"
-                        type="text"
-                        required
-                        placeholder="e.g. Architecture Photography 2026"
-                        value={title}
-                        onChange={(e) => setTitle(e.target.value)}
-                        className={INPUT_CLASS}
-                      />
-                    </div>
-
-                    <div>
-                      <label htmlFor="t-category" className={LABEL_CLASS}>
-                        Category
-                      </label>
-                      <select
-                        id="t-category"
-                        value={categoryId}
-                        onChange={(e) => setCategoryId(e.target.value)}
-                        className={`${INPUT_CLASS} cursor-pointer`}
-                      >
-                        {categories.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label htmlFor="t-desc" className={LABEL_CLASS}>
-                      Description
-                    </label>
-                    <textarea
-                      id="t-desc"
-                      rows={3}
-                      placeholder="Theme criteria, background story..."
-                      value={description}
-                      onChange={(e) => setDescription(e.target.value)}
-                      className={`${INPUT_CLASS} resize-none`}
-                    />
-                  </div>
-
-                  <div>
-                    <label htmlFor="t-rules" className={LABEL_CLASS}>
-                      Rules &amp; Requirements
-                    </label>
-                    <textarea
-                      id="t-rules"
-                      rows={3}
-                      placeholder="One submission per entrant, original photography only..."
-                      value={rules}
-                      onChange={(e) => setRules(e.target.value)}
-                      className={`${INPUT_CLASS} resize-none`}
-                    />
-                  </div>
-
-                  <div>
-                    <label htmlFor="t-cover" className={LABEL_CLASS}>
-                      Cover Photo URL (Optional)
-                    </label>
-                    <div className="flex flex-col sm:flex-row gap-2">
-                      <label className="px-4 py-3 rounded-xl bg-surface-2 hover:bg-line border border-line text-ink text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors shrink-0">
-                        <Upload size={14} className="text-accent" />
-                        <span>Upload cover</span>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          className="hidden"
-                          onChange={(e) => handleFileUpload(e, 'cover')}
-                        />
-                      </label>
-                      <input
-                        id="t-cover"
-                        type="url"
-                        placeholder="https://..."
-                        value={coverUrl}
-                        onChange={(e) => setCoverUrl(e.target.value)}
-                        className={INPUT_CLASS}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="flex justify-end pt-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!title.trim()) {
-                          setFormNotice({ type: 'error', message: 'Please enter a title before continuing.' });
-                          return;
-                        }
-                        setFormNotice(null);
-                        setStandardStep(2);
-                      }}
-                      className="px-6 py-3 rounded-xl bg-accent-solid hover:bg-accent-hover text-white font-semibold text-sm inline-flex items-center gap-2 transition-all"
-                    >
-                      <span>Next: Tournament Settings</span>
-                      <ArrowRight size={16} />
-                    </button>
-                  </div>
-                </section>
-              ) : (
-                <section className="p-5 sm:p-7 rounded-2xl bg-surface border border-line space-y-5 animate-fade-in">
-                  <div className="flex items-center justify-between border-b border-line pb-3">
-                    <h2 className="font-display text-base sm:text-lg font-bold text-ink">
-                      2. Groups &amp; Capacity
-                    </h2>
-                    <button
-                      type="button"
-                      onClick={() => setStandardStep(1)}
-                      className="text-xs text-accent hover:text-accent-soft font-semibold inline-flex items-center gap-1"
-                    >
-                      <ArrowLeft size={13} />
-                      <span>Back to Details</span>
-                    </button>
-                  </div>
-
-                  <div>
-                    <label className={LABEL_CLASS}>Initial Phase</label>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 card-gap">
-                      {[
-                        {
-                          id: 'registration',
-                          label: 'Registration Open',
-                          desc: 'Accept participant applications immediately.',
-                        },
-                        {
-                          id: 'active',
-                          label: 'Direct Voting',
-                          desc: 'Jump straight into live community voting.',
-                        },
-                      ].map((st) => (
-                        <button
-                          key={st.id}
-                          type="button"
-                          onClick={() => setStandardStatus(st.id as ContestStatus)}
-                          className={`p-4 rounded-xl border text-left transition-all ${
-                            standardStatus === st.id
-                              ? 'border-accent bg-accent/12 text-ink'
-                              : 'border-line bg-bg text-muted hover:border-line-strong'
-                          }`}
-                        >
-                          <span className="block font-semibold text-sm text-ink">{st.label}</span>
-                          <span className="text-xs text-muted mt-0.5 block">{st.desc}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Swiss Tournament Toggle (Groups of 4) */}
-                  <div className="rounded-xl bg-bg border border-line p-4 space-y-3">
-                    <label className="flex items-start justify-between gap-3 cursor-pointer">
+                {moreOptionsOpen && (
+                  <div className="mt-5 space-y-5 pt-4 border-t border-line/70">
+                    {/* Prize & Tags */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
-                        <span className="block text-sm font-semibold text-ink">
-                          Swiss System Pairing (Groups of 4)
-                        </span>
-                        <span className="block text-xs text-muted mt-0.5 leading-relaxed">
-                          Multi-round format where entrants earn 3 / 2 / 1 / 0 points per 4-card
-                          group and face equal-score peers with minimal rematches.
-                        </span>
-                      </div>
-                      <input
-                        type="checkbox"
-                        checked={swissEnabled}
-                        onChange={(e) => {
-                          const enabled = e.target.checked;
-                          setSwissEnabled(enabled);
-                          if (enabled) setGroupSize(4);
-                        }}
-                        className="mt-1 h-5 w-5 shrink-0 accent-[#c9a87c] rounded cursor-pointer"
-                      />
-                    </label>
-
-                    {swissEnabled && (
-                      <div className="pt-2 border-t border-line">
-                        <label htmlFor="t-swiss-rounds" className={LABEL_CLASS}>
-                          Swiss Rounds Before Playoffs
+                        <label htmlFor="c-prize" className={LABEL_CLASS}>
+                          Prize or recognition
                         </label>
-                        <select
-                          id="t-swiss-rounds"
-                          value={swissRoundsTotal}
-                          onChange={(e) => setSwissRoundsTotal(Number(e.target.value))}
+                        <input
+                          id="c-prize"
+                          type="text"
+                          maxLength={160}
+                          placeholder="e.g. Featured Spotlight"
+                          value={prize}
+                          onChange={(e) => setPrize(e.target.value)}
                           className={INPUT_CLASS}
-                        >
-                          {[3, 4, 5, 6].map((r) => (
-                            <option key={r} value={r}>
-                              {r} Rounds (Groups of 4)
-                            </option>
-                          ))}
-                        </select>
+                        />
+                      </div>
+
+                      <div>
+                        <label htmlFor="c-tags" className={LABEL_CLASS}>
+                          Tags (comma-separated)
+                        </label>
+                        <input
+                          id="c-tags"
+                          type="text"
+                          placeholder="photography, portrait, street"
+                          value={tagsInput}
+                          onChange={(e) => setTagsInput(e.target.value)}
+                          className={INPUT_CLASS}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Non-battle Rules, Launch Mode & Capacity */}
+                    {selectedFormat !== 'battle' && (
+                      <div className="space-y-4 pt-4 border-t border-line/70">
+                        <div>
+                          <label htmlFor="c-rules" className={LABEL_CLASS}>
+                            Rules
+                          </label>
+                          <textarea
+                            id="c-rules"
+                            rows={2}
+                            placeholder="Original photography only, up to 4 photos per entrant..."
+                            value={rules}
+                            onChange={(e) => setRules(e.target.value)}
+                            className={`${INPUT_CLASS} resize-none`}
+                          />
+                        </div>
+
+                        {selectedFormat !== 'eternal' && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            {[
+                              {
+                                id: 'registration' as ContestStatus,
+                                label: 'Open registration',
+                                desc: 'Collect entries before voting',
+                              },
+                              {
+                                id: 'active' as ContestStatus,
+                                label: 'Direct voting',
+                                desc: 'Start voting right away',
+                              },
+                            ].map((opt) => (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => setInitialStatus(opt.id)}
+                                className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                                  initialStatus === opt.id
+                                    ? 'border-accent bg-accent/12 text-ink'
+                                    : 'border-line bg-bg text-muted hover:border-line-strong'
+                                }`}
+                              >
+                                <span className="block text-sm font-semibold text-ink">
+                                  {opt.label}
+                                </span>
+                                <span className="block text-xs text-muted mt-0.5">
+                                  {opt.desc}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          <div>
+                            <label htmlFor="c-max" className={LABEL_CLASS}>
+                              Max participants (blank = unlimited)
+                            </label>
+                            <input
+                              id="c-max"
+                              type="number"
+                              min={2}
+                              max={500}
+                              placeholder="e.g. 32"
+                              value={maxParticipants}
+                              onChange={(e) =>
+                                setMaxParticipants(
+                                  e.target.value === '' ? '' : Number(e.target.value)
+                                )
+                              }
+                              className={INPUT_CLASS}
+                            />
+                          </div>
+
+                          {selectedFormat === 'standard' && (
+                            <div>
+                              <label htmlFor="c-group-size" className={LABEL_CLASS}>
+                                Cards per voting group
+                              </label>
+                              <select
+                                id="c-group-size"
+                                value={swissEnabled ? 4 : groupSize}
+                                disabled={swissEnabled}
+                                onChange={(e) => setGroupSize(Number(e.target.value))}
+                                className={`${INPUT_CLASS} disabled:opacity-60`}
+                              >
+                                <option value={2}>2 (Head-to-head)</option>
+                                <option value={4}>4 (Standard group)</option>
+                              </select>
+                            </div>
+                          )}
+                        </div>
+
+                        {selectedFormat === 'standard' && (
+                          <div className="space-y-3 pt-2">
+                            <label className="flex items-start justify-between gap-3 cursor-pointer">
+                              <div>
+                                <span className="block text-sm font-medium text-ink">
+                                  Swiss system pairing
+                                </span>
+                                <span className="block text-xs text-muted mt-0.5">
+                                  Equal-score matchups across rounds in groups of 4.
+                                </span>
+                              </div>
+                              <input
+                                type="checkbox"
+                                checked={swissEnabled}
+                                onChange={(e) => {
+                                  setSwissEnabled(e.target.checked);
+                                  if (e.target.checked) setGroupSize(4);
+                                }}
+                                className="mt-1 h-4 w-4 accent-[#c4a574] cursor-pointer"
+                              />
+                            </label>
+
+                            {swissEnabled && (
+                              <div className="max-w-xs">
+                                <label htmlFor="c-swiss-rounds" className={LABEL_CLASS}>
+                                  Rounds
+                                </label>
+                                <select
+                                  id="c-swiss-rounds"
+                                  value={swissRoundsTotal}
+                                  onChange={(e) => setSwissRoundsTotal(Number(e.target.value))}
+                                  className={INPUT_CLASS}
+                                >
+                                  <option value={2}>2 rounds</option>
+                                  <option value={3}>3 rounds</option>
+                                  <option value={4}>4 rounds</option>
+                                  <option value={5}>5 rounds</option>
+                                </select>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Deadlines */}
+                    {selectedFormat !== 'eternal' && (
+                      <div className="space-y-3 pt-4 border-t border-line/70">
+                        <div className="text-xs font-medium text-ink">Schedule</div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          {selectedFormat !== 'battle' && (
+                            <div>
+                              <label htmlFor="c-reg-end" className={LABEL_CLASS}>
+                                Registration closes
+                              </label>
+                              <input
+                                id="c-reg-end"
+                                type="datetime-local"
+                                value={registrationEnd}
+                                onChange={(e) => setRegistrationEnd(e.target.value)}
+                                className={INPUT_CLASS}
+                              />
+                            </div>
+                          )}
+
+                          <div>
+                            <label htmlFor="c-vote-end" className={LABEL_CLASS}>
+                              Voting closes
+                            </label>
+                            <input
+                              id="c-vote-end"
+                              type="datetime-local"
+                              value={votingEnd}
+                              onChange={(e) => setVotingEnd(e.target.value)}
+                              className={INPUT_CLASS}
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Hidden Dev Analytics */}
+                    {canConfigureDevAnalytics && (
+                      <div className="space-y-4 pt-4 border-t border-line/70">
+                        <div>
+                          <div className="text-xs font-medium text-ink">
+                            Research &amp; analytics
+                          </div>
+                          <p className="text-xs text-muted mt-0.5">
+                            Hidden from voters. Collects anonymized signals only from opted-in voters.
+                          </p>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          <div>
+                            <label className={LABEL_CLASS}>Purpose</label>
+                            <select
+                              value={purpose}
+                              onChange={(e) => {
+                                const next = e.target.value as ContestPurpose;
+                                setPurpose(next);
+                                if (next === 'research_preference') setAnalyticsEnabled(true);
+                              }}
+                              className={INPUT_CLASS}
+                            >
+                              {Object.entries(CONTEST_PURPOSE_LABELS).map(([k, lbl]) => (
+                                <option key={k} value={k}>
+                                  {lbl}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className={LABEL_CLASS}>Domain</label>
+                            <select
+                              value={analyticsDomain}
+                              onChange={(e) => setAnalyticsDomain(e.target.value as AnalyticsDomain)}
+                              className={INPUT_CLASS}
+                            >
+                              {Object.entries(ANALYTICS_DOMAIN_LABELS).map(([k, lbl]) => (
+                                <option key={k} value={k}>
+                                  {lbl}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+
+                        <label className="flex items-center gap-2.5 cursor-pointer text-sm text-ink">
+                          <input
+                            type="checkbox"
+                            checked={analyticsEnabled}
+                            onChange={(e) => setAnalyticsEnabled(e.target.checked)}
+                            className="h-4 w-4 accent-[#c4a574] rounded"
+                          />
+                          <span>Collect consented preference signals</span>
+                        </label>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          <div>
+                            <label className={LABEL_CLASS}>Signal dimension</label>
+                            <input
+                              type="text"
+                              value={signalDimension}
+                              onChange={(e) => setSignalDimension(e.target.value)}
+                              placeholder="e.g. architecture_style"
+                              className={INPUT_CLASS}
+                            />
+                          </div>
+                          <div>
+                            <label className={LABEL_CLASS}>Hidden tags</label>
+                            <input
+                              type="text"
+                              value={hiddenDevTagsInput}
+                              onChange={(e) => setHiddenDevTagsInput(e.target.value)}
+                              placeholder="q4_research, visual_affinity"
+                              className={INPUT_CLASS}
+                            />
+                          </div>
+                        </div>
+
+                        {selectedFormat === 'battle' && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div>
+                              <label className={LABEL_CLASS}>Side A trait</label>
+                              <input
+                                type="text"
+                                value={sideATrait}
+                                onChange={(e) => setSideATrait(e.target.value)}
+                                placeholder="e.g. monochrome"
+                                className={INPUT_CLASS}
+                              />
+                            </div>
+                            <div>
+                              <label className={LABEL_CLASS}>Side B trait</label>
+                              <input
+                                type="text"
+                                value={sideBTrait}
+                                onChange={(e) => setSideBTrait(e.target.value)}
+                                placeholder="e.g. warm_color"
+                                className={INPUT_CLASS}
+                              />
+                            </div>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
+                )}
+              </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label htmlFor="t-group" className={LABEL_CLASS}>
-                        Group Size (Entries per Group)
-                      </label>
-                      <input
-                        id="t-group"
-                        type="number"
-                        min={2}
-                        max={16}
-                        disabled={swissEnabled}
-                        value={swissEnabled ? 4 : groupSize}
-                        onChange={(e) => setGroupSize(Number(e.target.value))}
-                        className={`${INPUT_CLASS} disabled:opacity-60`}
-                      />
-                    </div>
-
-                    <div>
-                      <label htmlFor="t-max" className={LABEL_CLASS}>
-                        Max Participants Capacity
-                      </label>
-                      <input
-                        id="t-max"
-                        type="number"
-                        min={4}
-                        max={120}
-                        placeholder="e.g. 48"
-                        value={maxParticipants === '' ? '' : maxParticipants}
-                        onChange={(e) =>
-                          setMaxParticipants(e.target.value === '' ? '' : Number(e.target.value))
-                        }
-                        className={INPUT_CLASS}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-3 pt-3 border-t border-line">
+              {/* Publish Bar */}
+              <div className="pt-4 border-t border-line flex flex-wrap items-center justify-between gap-3">
+                {selectedFormat === 'battle' ? (
+                  <div className="inline-flex rounded-xl bg-bg border border-line p-1">
                     <button
                       type="button"
-                      onClick={() => setStandardStep(1)}
-                      className="px-5 py-3 rounded-xl bg-surface-2 hover:bg-line text-muted hover:text-ink font-semibold text-sm border border-line inline-flex items-center gap-1.5"
+                      onClick={() => setPublishImmediately(true)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                        publishImmediately
+                          ? 'bg-surface-2 text-ink'
+                          : 'text-muted hover:text-ink'
+                      }`}
                     >
-                      <ArrowLeft size={15} />
-                      <span>Back</span>
+                      Live
                     </button>
                     <button
-                      type="submit"
-                      disabled={isLoading}
-                      className="px-6 py-3 rounded-xl bg-accent-solid hover:bg-accent-hover disabled:opacity-50 text-white font-semibold text-sm shadow-md transition-all"
+                      type="button"
+                      onClick={() => setPublishImmediately(false)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                        !publishImmediately
+                          ? 'bg-surface-2 text-ink'
+                          : 'text-muted hover:text-ink'
+                      }`}
                     >
-                      {isLoading ? 'Creating Contest...' : 'Publish Tournament'}
+                      Draft
                     </button>
                   </div>
-                </section>
-              )}
-            </div>
-          )}
-        </form>
+                ) : (
+                  <span className="text-xs text-muted">
+                    {selectedFormat === 'eternal'
+                      ? 'Publishes live'
+                      : initialStatus === 'registration'
+                      ? 'Opens for registration'
+                      : 'Publishes live'}
+                  </span>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={isLoading}
+                  className="h-11 px-6 rounded-xl bg-accent-solid hover:bg-accent-hover disabled:opacity-50 text-white font-semibold text-sm inline-flex items-center justify-center transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  {isLoading
+                    ? 'Publishing...'
+                    : selectedFormat === 'battle'
+                    ? publishImmediately
+                      ? 'Publish battle'
+                      : 'Save draft'
+                    : 'Publish contest'}
+                </button>
+              </div>
+            </section>
+          </form>
+
+          <ContestPreviewCard
+            selectedFormat={selectedFormat}
+            activeCategoryName={activeCategoryName}
+            title={title}
+            description={description}
+            coverUrl={coverUrl}
+            redPhoto={redPhoto}
+            redName={redName}
+            greenPhoto={greenPhoto}
+            greenName={greenName}
+            maxParticipants={maxParticipants}
+            prize={prize}
+          />
+        </div>
       </PageShell>
     </div>
   );

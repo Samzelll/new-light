@@ -1,9 +1,8 @@
 // src/features/pin-grid/hooks/useBatchGate.ts
 import { useReducer, useEffect, useRef, useCallback, useMemo } from 'react';
 import { getProfile, type Profile } from '@/perf/netProfile';
-import { schedulePhoto, CANCELLED } from '@/perf/imageScheduler';
+import { schedulePhoto, isPhotoDecoded, markPhotoDecoded, CANCELLED } from '@/perf/imageScheduler';
 import { reportBatchReveal } from '@/perf/metrics';
-import { isImageWarmed, markImageWarmed } from '@/hooks/useCohesiveImageGroup';
 import type { PinItem, PinStatus, RevealReason, BatchInfo } from '../model/types';
 
 export const PHOTO_TIMEOUT_MS = 12000;
@@ -180,8 +179,8 @@ export function useBatchGate(pins: PinItem[], options: UseBatchGateOptions = {})
 
   const loadPinPhoto = useCallback((pin: PinItem, priority: 1 | 2 = 2) => {
     const pinId = pin.id;
-    if (!pin.photo || isImageWarmed(pin.photo)) {
-      if (pin.photo) markImageWarmed(pin.photo);
+    if (!pin.photo || isPhotoDecoded(pin.photo)) {
+      if (pin.photo) markPhotoDecoded(pin.photo);
       const isStraggler = Object.values(stateRef.current.batches).some(
         (b) => b.pinIds.includes(pinId) && b.revealed
       );
@@ -209,7 +208,7 @@ export function useBatchGate(pins: PinItem[], options: UseBatchGateOptions = {})
           settled = true;
           inFlightPinsRef.current.delete(pinId);
           if (timeoutId) clearTimeout(timeoutId);
-          markImageWarmed(pin.photo);
+          markPhotoDecoded(pin.photo);
 
           const currentBatches = stateRef.current.batches;
           let isStraggler = false;
@@ -316,7 +315,7 @@ export function useBatchGate(pins: PinItem[], options: UseBatchGateOptions = {})
 
       if (!existingSame) {
         const preReadyIds = batchPins
-          .filter((p) => !p.photo || isImageWarmed(p.photo) || stateRef.current.pinStatus[p.id] === 'ready')
+          .filter((p) => !p.photo || isPhotoDecoded(p.photo) || stateRef.current.pinStatus[p.id] === 'ready')
           .map((p) => p.id);
 
         const startTime = performance.now();

@@ -1,4 +1,6 @@
 // src/features/battle-feed/hooks/useBattleReady.ts
+'use client';
+
 import { useCallback, useEffect, useState } from 'react';
 import { CANCELLED, arePhotosDecoded, schedulePhoto, withTimeout } from '@/perf/imageScheduler';
 import type { BattleItem } from '../model/types';
@@ -25,9 +27,12 @@ export function useBattleReady(battle: BattleItem) {
       return;
     }
 
-    if (!arePhotosDecoded(urls)) setState('loading'); // no flicker when everything is already decoded
+    if (!arePhotosDecoded(urls)) setState('loading'); // no flicker when already decoded
 
-    withTimeout(Promise.all(urls.map((u) => schedulePhoto(u, { priority: 1 }))), READY_TIMEOUT_MS)
+    withTimeout(
+      Promise.all(urls.map((u) => schedulePhoto(u, { priority: 0, scope: 'battle' }))),
+      READY_TIMEOUT_MS,
+    )
       .then(() => {
         if (alive) setState('ready');
       })

@@ -3,11 +3,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
-import { usePathname, useSearchParams } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
   X,
   User,
-  Award,
+  BookOpen,
   PlusCircle,
   Shield,
   LogIn,
@@ -15,8 +15,11 @@ import {
   Swords,
   Flame,
   LayoutGrid,
+  ChevronRight,
+  Bell,
 } from 'lucide-react';
 import type { Profile } from '@/services/types';
+import { getRoleDisplayLabel } from '@/constants/permissions';
 import { resolveImageUrl, shouldBeUnoptimized } from '@/services/storageService';
 import { useChrome } from '@/components/navigation/ChromeContext';
 import { useOverlay } from '@/hooks/useOverlay';
@@ -50,8 +53,9 @@ export function SideDrawer({
   profile: propProfile,
   onSwitchUser: propOnSwitchUser,
 }: SideDrawerProps = {}) {
+  const router = useRouter();
   const { drawerOpen, closeDrawer } = useChrome();
-  const { profile: authProfile, signInWithGoogle, logout } = useAuth();
+  const { profile: authProfile, logout } = useAuth();
   const pathname = usePathname() || '/';
   const searchParams = useSearchParams();
   const currentTab = searchParams.get('tab');
@@ -83,8 +87,11 @@ export function SideDrawer({
   const activeProfile = mounted ? (rawProfile as Profile | null) : null;
   const isAdminOrMod =
     activeProfile &&
-    (activeProfile.role === 'admin' || activeProfile.role === 'moderator');
+    (activeProfile.role === 'developer' ||
+      activeProfile.role === 'admin' ||
+      activeProfile.role === 'moderator');
   const canManage = isAdminOrMod || activeProfile?.role === 'creator';
+  const showRoleLabel = Boolean(activeProfile?.role && activeProfile.role !== 'user');
 
   const handleAuthAction = async () => {
     if (propOnSwitchUser) {
@@ -96,22 +103,24 @@ export function SideDrawer({
       await logout();
       onClose();
     } else {
-      await signInWithGoogle();
       onClose();
+      router.push('/auth');
     }
   };
 
   const navLinkClass = (href: string) => {
     const active = isActive(href, pathname, currentTab);
-    return `relative flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 motion-reduce:transition-none whitespace-nowrap ${
+    return `relative flex min-h-[44px] items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 motion-reduce:transition-none whitespace-nowrap ${
       active
-        ? 'bg-surface text-ink border border-line'
-        : 'text-muted hover:bg-surface/60 hover:text-ink border border-transparent'
+        ? 'bg-surface text-ink'
+        : 'text-muted hover:bg-surface/60 hover:text-ink'
     }`;
   };
 
   const iconClass = (href: string) =>
     isActive(href, pathname, currentTab) ? 'text-accent shrink-0' : 'text-muted shrink-0';
+
+  const onProfilePage = isActive('/profile', pathname, currentTab);
 
   return (
     <>
@@ -131,7 +140,7 @@ export function SideDrawer({
         aria-modal="true"
         aria-label="Opinion Net menu"
         tabIndex={-1}
-        className={`fixed inset-y-0 right-0 z-[60] flex w-[min(21rem,calc(100vw-1.5rem))] flex-col border-l border-line bg-surface-2 overlay-panel pt-[env(safe-area-inset-top)] shadow-[-24px_0_80px_rgba(0,0,0,0.55)] transition-transform duration-200 ease-out motion-reduce:transition-none lg:w-[22.5rem] ${
+        className={`fixed inset-y-0 right-0 z-[60] flex w-[min(20.5rem,calc(100vw-1.5rem))] flex-col border-l border-line bg-surface-2 overlay-panel pt-[env(safe-area-inset-top)] shadow-[-24px_0_80px_rgba(0,0,0,0.55)] transition-transform duration-200 ease-out motion-reduce:transition-none lg:w-[21.5rem] ${
           isOpen
             ? 'translate-x-0'
             : 'pointer-events-none translate-x-full'
@@ -146,22 +155,27 @@ export function SideDrawer({
             type="button"
             onClick={onClose}
             aria-label="Close menu"
-            className="grid h-10 w-10 -mr-1.5 place-items-center rounded-full text-muted transition-colors hover:bg-surface hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+            className="grid h-10 w-10 -mr-1.5 place-items-center rounded-full text-muted transition-colors hover:bg-surface hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 cursor-pointer"
           >
-            <X size={18} strokeWidth={2.4} />
+            <X size={18} strokeWidth={2.2} />
           </button>
         </div>
 
         {/* Scrollable Body */}
-        <div className="flex-1 space-y-6 overflow-y-auto px-5 py-5 thin-scroll">
-          {/* Account Card (Signed-in profile preview or concise guest prompt) */}
-          {activeProfile ? (
+        <div className="flex-1 space-y-5 overflow-y-auto px-4 py-5 thin-scroll">
+          {/* Account Row (Signed-in profile entry — no duplicate Profile link below) */}
+          {activeProfile && (
             <Link
               href="/profile"
               onClick={onClose}
-              className="group flex items-center gap-3 rounded-xl border border-line bg-surface p-3.5 transition-colors hover:border-line-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+              aria-current={onProfilePage ? 'page' : undefined}
+              className={`group flex items-center gap-3 rounded-xl px-3 py-3 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 ${
+                onProfilePage
+                  ? 'bg-surface text-ink'
+                  : 'hover:bg-surface/70'
+              }`}
             >
-              <div className="relative h-11 w-11 flex-none overflow-hidden rounded-full bg-surface-2 ring-2 ring-accent/80">
+              <div className="relative h-11 w-11 flex-none overflow-hidden rounded-full bg-surface ring-1 ring-accent/70">
                 {(() => {
                   const raw =
                     (activeProfile as { avatar_url?: string | null; avatarUrl?: string | null })
@@ -190,7 +204,7 @@ export function SideDrawer({
                       referrerPolicy="no-referrer"
                     />
                   ) : (
-                    <div className="flex h-full w-full items-center justify-center bg-surface-2 text-accent">
+                    <div className="flex h-full w-full items-center justify-center bg-surface text-accent">
                       <User size={20} strokeWidth={2} />
                     </div>
                   );
@@ -205,31 +219,28 @@ export function SideDrawer({
                 </div>
                 <div className="mt-0.5 flex items-center gap-1.5 text-xs text-muted">
                   <span className="truncate">@{activeProfile.username}</span>
-                  {isAdminOrMod && (
+                  {showRoleLabel && (
                     <>
                       <span aria-hidden="true">·</span>
-                      <span className="text-accent-soft font-medium">
-                        {activeProfile.role === 'admin' ? 'Admin' : 'Moderator'}
+                      <span className="text-accent-soft font-medium shrink-0">
+                        {getRoleDisplayLabel(activeProfile.role)}
                       </span>
                     </>
                   )}
                 </div>
               </div>
+              <ChevronRight
+                size={16}
+                className="text-faint shrink-0 transition-transform group-hover:translate-x-0.5 group-hover:text-ink"
+              />
             </Link>
-          ) : (
-            <div className="rounded-xl border border-line bg-surface p-4 space-y-1.5">
-              <p className="text-sm font-semibold text-ink">Guest Mode</p>
-              <p className="text-xs text-muted leading-relaxed">
-                Sign in to vote in tournaments, submit entries, and build your Trust Index.
-              </p>
-            </div>
           )}
 
-          {/* Primary Sections */}
-          <nav className="space-y-1" aria-label="Main navigation">
-            <p className="px-3.5 pb-1.5 text-xs font-medium text-faint">
-              Explore
-            </p>
+          {/* Primary Sections (exact parity with top header tabs) */}
+          <nav
+            className={`space-y-0.5 ${activeProfile ? 'border-t border-line pt-4' : ''}`}
+            aria-label="Main navigation"
+          >
             <Link
               href="/"
               onClick={onClose}
@@ -249,7 +260,7 @@ export function SideDrawer({
               className={navLinkClass('/?tab=feed')}
             >
               <Flame size={17} className={iconClass('/?tab=feed')} strokeWidth={2} />
-              <span>Media Feed</span>
+              <span>Feed</span>
             </Link>
 
             <Link
@@ -265,40 +276,39 @@ export function SideDrawer({
                 className={iconClass('/?tab=battles')}
                 strokeWidth={2}
               />
-              <span>Live Battles</span>
+              <span>Battles</span>
             </Link>
           </nav>
 
-          {/* Personal & Platform Info */}
-          <nav className="space-y-1 border-t border-line pt-4" aria-label="Account and platform">
+          {/* Platform Info */}
+          <nav className="space-y-0.5 border-t border-line pt-4" aria-label="Platform">
             {activeProfile && (
               <Link
-                href="/profile"
+                href="/notifications"
                 onClick={onClose}
                 aria-current={
-                  isActive('/profile', pathname, currentTab) ? 'page' : undefined
+                  isActive('/notifications', pathname, currentTab) ? 'page' : undefined
                 }
-                className={navLinkClass('/profile')}
+                className={navLinkClass('/notifications')}
               >
-                <User size={17} className={iconClass('/profile')} strokeWidth={2} />
-                <span>My Profile</span>
+                <Bell size={17} className={iconClass('/notifications')} strokeWidth={2} />
+                <span>Notifications</span>
               </Link>
             )}
-
             <Link
               href="/rules"
               onClick={onClose}
               aria-current={isActive('/rules', pathname, currentTab) ? 'page' : undefined}
               className={navLinkClass('/rules')}
             >
-              <Award size={17} className={iconClass('/rules')} strokeWidth={2} />
-              <span>Rules &amp; Prizes</span>
+              <BookOpen size={17} className={iconClass('/rules')} strokeWidth={2} />
+              <span>Rules</span>
             </Link>
           </nav>
 
-          {/* Studio / Moderation Tools (Authorized Roles Only) */}
+          {/* Studio Tools (Authorized Roles Only) */}
           {canManage && (
-            <nav className="space-y-1 border-t border-line pt-4" aria-label="Studio tools">
+            <nav className="space-y-0.5 border-t border-line pt-4" aria-label="Studio tools">
               <p className="px-3.5 pb-1.5 text-xs font-medium text-faint">
                 Studio
               </p>
@@ -341,7 +351,7 @@ export function SideDrawer({
                 <span>
                   {activeProfile?.role === 'creator'
                     ? 'Creator Studio'
-                    : 'Admin Studio'}
+                    : 'Studio'}
                 </span>
               </Link>
             </nav>
@@ -349,12 +359,17 @@ export function SideDrawer({
         </div>
 
         {/* Pinned Footer — Single clear account action */}
-        <div className="shrink-0 border-t border-line bg-surface-2 px-5 pt-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))]">
+        <div className="shrink-0 border-t border-line bg-surface-2 px-4 pt-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] space-y-2.5">
+          {!activeProfile && (
+            <p className="px-1 text-xs text-muted leading-relaxed">
+              Sign in to vote, submit entries, and track your profile.
+            </p>
+          )}
           {activeProfile ? (
             <button
               type="button"
               onClick={handleAuthAction}
-              className="flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-line bg-surface px-4 text-sm font-medium text-muted transition-colors hover:border-danger/50 hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+              className="flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-line bg-surface px-4 text-sm font-medium text-muted transition-colors hover:border-danger/50 hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 cursor-pointer"
             >
               <LogOut size={15} />
               <span>Sign Out</span>
@@ -363,10 +378,10 @@ export function SideDrawer({
             <button
               type="button"
               onClick={handleAuthAction}
-              className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-accent-solid px-4 text-sm font-semibold text-white transition-colors hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+              className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-accent-solid px-4 text-sm font-semibold text-white transition-colors hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 cursor-pointer"
             >
               <LogIn size={15} />
-              <span>Sign In with Google</span>
+              <span>Sign In</span>
             </button>
           )}
         </div>

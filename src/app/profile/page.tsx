@@ -10,6 +10,12 @@ import { getMyProfile, updateProfile, type Profile } from '@/services/profileSer
 import { getMyApplications } from '@/services/participantService';
 import { getMyVoteHistory } from '@/services/voteService';
 import { getMySubscriptions, getContestById } from '@/services/contestService';
+import {
+  getMyNotifications,
+  markNotificationRead,
+  markAllNotificationsRead,
+  type SystemNotification,
+} from '@/services/notificationService';
 import { uploadAvatar, getPublicUrl } from '@/services/storageService';
 import { formatDate } from '@/utils/formatters';
 
@@ -17,7 +23,6 @@ import { PageHeader } from '@/components/layout/PageHeader';
 import { PageShell } from '@/components/navigation/PageShell';
 import { ProfileHeader } from '@/components/profile/ProfileHeader';
 import { StatsRow } from '@/components/profile/StatsRow';
-import { TrustTierCard } from '@/components/profile/TrustTierCard';
 import { AdminTools } from '@/components/profile/AdminTools';
 import {
   ProfileTabs,
@@ -26,12 +31,13 @@ import {
   type SubscriptionItem,
   type ProfileTabKey,
 } from '@/components/profile/ProfileTabs';
-import { EditProfileSheet } from '@/components/profile/EditProfileSheet';
+import { EditProfileSheet, type EditProfileSavePayload } from '@/components/profile/EditProfileSheet';
 import { ProfilePageSkeleton } from '@/components/common/Skeletons';
 
 function resolveTabParam(raw: string | null): ProfileTabKey {
   if (raw === 'votes') return 'votes';
   if (raw === 'following' || raw === 'subscriptions' || raw === 'favorites') return 'subscriptions';
+  if (raw === 'notifications' || raw === 'inbox') return 'notifications';
   if (raw === 'privacy' || raw === 'data') return 'privacy';
   return 'applications';
 }
@@ -39,14 +45,13 @@ function resolveTabParam(raw: string | null): ProfileTabKey {
 function ProfilePageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { user, profile: reduxProfile, isAuthenticated, isInitialized, logout } = useAuth();
+  const { user, profile: reduxProfile, isAuthenticated, isInitialized, syncProfile, logout } = useAuth();
   const { trustData, loading: trustLoading } = useTrust();
 
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
-  const [isUploading, setIsUploading] = useState(false);
 
   const [activeTab, setActiveTab] = useState<ProfileTabKey>(() =>
     resolveTabParam(searchParams.get('tab'))
@@ -54,6 +59,8 @@ function ProfilePageContent() {
   const [applications, setApplications] = useState<ApplicationItem[]>([]);
   const [votes, setVotes] = useState<VoteItem[]>([]);
   const [subscriptions, setSubscriptions] = useState<SubscriptionItem[]>([]);
+  const [notifications, setNotifications] = useState<SystemNotification[]>([]);
+  const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0);
 
   useEffect(() => {
     const param = searchParams.get('tab');
@@ -77,20 +84,48 @@ function ProfilePageContent() {
       const formattedApps: ApplicationItem[] = (appData || []).map((item: any, idx: number) => {
         const contestTitle =
           item.contests?.title || item.submission_data?.name || `Contest #${idx + 1}`;
+        const rawStatus = String(item.status || 'pending').toLowerCase();
+        const contestStatus = String(item.contests?.status || '').toLowerCase();
         const isWinner =
-          item.status === 'approved' &&
+          rawStatus === 'approved' &&
           Boolean(item.admin_note?.toLowerCase().includes('winner'));
-        const isVoting =
-          item.contests?.status === 'voting' ||
-          item.contests?.status === 'active' ||
-          item.status === 'approved';
+
+        let displayStatus: string = rawStatus;
+        let rankText = 'Contest entry';
+
+        if (rawStatus === 'rejected') {
+          displayStatus = 'rejected';
+          rankText = 'Removed during review';
+        } else if (rawStatus === 'waitlisted') {
+          displayStatus = 'waitlisted';
+          rankText = 'Priority waitlist';
+        } else if (rawStatus === 'eliminated') {
+          displayStatus = 'eliminated';
+          rankText = 'Eliminated';
+        } else if (rawStatus === 'pending') {
+          displayStatus = 'pending';
+          rankText = 'Under review';
+        } else if (isWinner) {
+          displayStatus = 'winner';
+          rankText = 'Winner';
+        } else if (contestStatus === 'completed') {
+          displayStatus = 'completed';
+          rankText = 'Finalist';
+        } else if (contestStatus === 'voting' || contestStatus === 'active') {
+          displayStatus = 'voting';
+          rankText = 'Active entry';
+        } else {
+          displayStatus = 'approved';
+          rankText = 'Approved entry';
+        }
 
         return {
           id: item.id,
           contestId: item.contest_id,
           contestTitle,
-          rankText: isWinner ? 'Winner' : item.status === 'pending' ? 'Under review' : 'Active entry',
-          status: isWinner ? 'winner' : isVoting ? 'voting' : item.status,
+          rankText,
+          status: displayStatus,
+          adminNote: item.admin_note || null,
           photoUrl: item.submission_data?.photos?.[0] || null,
           placeholderColor: 'bg-surface-2',
         };
@@ -131,6 +166,10 @@ function ProfilePageContent() {
         }));
       }
       setSubscriptions(formattedSubs);
+
+      const notifRes = await getMyNotifications(50);
+      setNotifications(notifRes.notifications);
+      setUnreadNotificationsCount(notifRes.unreadCount);
     } catch (err) {
       console.warn('Error loading profile page data:', err);
     } finally {
@@ -148,20 +187,35 @@ function ProfilePageContent() {
     }
   }, [isInitialized, isAuthenticated, loadData]);
 
-  const handleSaveProfile = async (updates: {
-    displayName: string;
-    bio: string;
-    showParticipations: boolean;
-  }) => {
+  const handleSaveProfile = async (
+    updates: EditProfileSavePayload
+  ): Promise<{ error?: string | null }> => {
     setIsSaving(true);
     try {
+      let uploadedAvatarPath: string | undefined;
+
+      if (updates.avatarFile) {
+        const targetId = profile?.id || user?.id || 'me';
+        const { path, error: uploadErr } = await uploadAvatar(targetId, updates.avatarFile);
+        if (uploadErr || !path) {
+          return { error: uploadErr || 'Could not upload photo. Please try again.' };
+        }
+        uploadedAvatarPath = path;
+      }
+
       const { data, error } = await updateProfile({
         display_name: updates.displayName,
         bio: updates.bio,
         show_participations: updates.showParticipations,
+        ...(uploadedAvatarPath ? { avatar_url: uploadedAvatarPath } : {}),
       });
 
-      if (!error && data) {
+      if (error) {
+        return { error };
+      }
+
+      if (data) {
+        const nextAvatarUrl = uploadedAvatarPath ?? data.avatar_url ?? profile?.avatar_url ?? null;
         setProfile((prev) =>
           prev
             ? {
@@ -169,38 +223,44 @@ function ProfilePageContent() {
                 display_name: updates.displayName,
                 bio: updates.bio,
                 show_participations: updates.showParticipations,
+                avatar_url: nextAvatarUrl,
               }
             : data
         );
+        syncProfile({
+          display_name: updates.displayName,
+          bio: updates.bio,
+          show_participations: updates.showParticipations,
+          avatar_url: nextAvatarUrl,
+        });
       }
+
+      return { error: null };
     } catch (err) {
       console.error('Failed to update profile:', err);
+      return { error: 'Could not save profile changes. Please try again.' };
     } finally {
       setIsSaving(false);
-    }
-  };
-
-  const handleAvatarUpload = async (file: File) => {
-    if (!profile) return;
-    setIsUploading(true);
-    try {
-      const { path, error: uploadErr } = await uploadAvatar(profile.id, file);
-      if (!uploadErr && path) {
-        const { error: updateErr } = await updateProfile({ avatar_url: path });
-        if (!updateErr) {
-          setProfile((prev) => (prev ? { ...prev, avatar_url: path } : prev));
-        }
-      }
-    } catch (err) {
-      console.error('Failed to upload avatar:', err);
-    } finally {
-      setIsUploading(false);
     }
   };
 
   const handleLogout = async () => {
     await logout();
     router.push('/');
+  };
+
+  const handleMarkNotificationRead = async (id: string) => {
+    setNotifications((prev) =>
+      prev.map((n) => (n.id === id ? { ...n, is_read: true } : n))
+    );
+    setUnreadNotificationsCount((prev) => Math.max(0, prev - 1));
+    await markNotificationRead(id);
+  };
+
+  const handleMarkAllNotificationsRead = async () => {
+    setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+    setUnreadNotificationsCount(0);
+    await markAllNotificationsRead();
   };
 
   if (loading || (isInitialized && isAuthenticated && trustLoading)) {
@@ -303,11 +363,6 @@ function ProfilePageContent() {
               />
             </div>
 
-            <TrustTierCard
-              score={trustScore}
-              level={trustLevel}
-              contestsVoted={votesCount}
-            />
             <AdminTools role={userRole} />
           </aside>
 
@@ -319,6 +374,10 @@ function ProfilePageContent() {
               applications={applications}
               votes={votes}
               subscriptions={subscriptions}
+              notifications={notifications}
+              unreadNotificationsCount={unreadNotificationsCount}
+              onMarkNotificationRead={handleMarkNotificationRead}
+              onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
               userId={user?.id}
             />
           </section>
@@ -335,10 +394,8 @@ function ProfilePageContent() {
           avatarUrl,
         }}
         onSave={handleSaveProfile}
-        onAvatarUpload={handleAvatarUpload}
         onLogout={handleLogout}
         isSaving={isSaving}
-        isUploading={isUploading}
       />
     </div>
   );

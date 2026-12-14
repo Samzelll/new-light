@@ -1,3 +1,5 @@
+import { getActiveAuthUser } from '@/lib/firebase';
+import { apiFetch } from '@/lib/apiClient';
 import {
   canAccessAnalyticsPortal,
   canViewHiddenAnalyticsTags,
@@ -9,7 +11,6 @@ import {
   MIN_ANONYMOUS_COHORT_K,
   type AdminAuditEntry,
   type AgeGroup,
-  type AnalyticsDomain,
   type AnonymizedCohortBreakdown,
   type AnonymizedDimensionReport,
   type ContestAnalyticsMeta,
@@ -24,7 +25,6 @@ const CONTEST_META_KEY = 'opinion_net_contest_analytics_meta_v1';
 const AUDIT_LOG_KEY = 'opinion_net_admin_audit_logs_v1';
 const SUBSCRIPTION_OVERRIDES_KEY = 'opinion_net_subscription_tiers_v1';
 
-// Seeded research classifications so Developers & Business Partners immediately see the full analytics pipeline
 const SEED_CONTEST_ANALYTICS_META: Record<string, ContestAnalyticsMeta> = {
   'contest-battle-01': {
     purpose: 'research_preference',
@@ -43,6 +43,15 @@ const SEED_CONTEST_ANALYTICS_META: Record<string, ContestAnalyticsMeta> = {
     hidden_dev_tags: ['outdoor_travel', 'nature_affinity'],
     side_a_trait: 'alpine_mountains',
     side_b_trait: 'coastal_ocean',
+  },
+  'contest-research-fastfood-01': {
+    purpose: 'research_preference',
+    analytics_enabled: true,
+    analytics_domain: 'food_beverage',
+    signal_dimension: 'fast_food_brand',
+    hidden_dev_tags: ['qsr', 'brand_affinity_q4', 'consumer_panel'],
+    side_a_trait: 'mcdonalds',
+    side_b_trait: 'kfc',
   },
   'contest-qsr-mcd-kfc': {
     purpose: 'research_preference',
@@ -91,6 +100,42 @@ export function getDefaultDemographics(userId: string): UserDemographics {
   };
 }
 
+export function cacheServerDemographics(demo: UserDemographics): void {
+  if (!demo?.user_id) return;
+  const all = readStorage<Record<string, UserDemographics>>(DEMOGRAPHICS_KEY, {});
+  all[demo.user_id] = demo;
+  writeStorage(DEMOGRAPHICS_KEY, all);
+}
+
+export async function syncDemographicsFromServer(userId: string): Promise<{
+  demographics: UserDemographics;
+  signals: UserPreferenceSignal[];
+}> {
+  const res = await apiFetch<{
+    demographics: UserDemographics;
+    signals: UserPreferenceSignal[];
+  }>('/api/profile/demographics', { requireAuth: true });
+
+  if (!res.error && res.data?.demographics) {
+    cacheServerDemographics(res.data.demographics);
+    if (Array.isArray(res.data.signals)) {
+      const existing = readStorage<UserPreferenceSignal[]>(SIGNALS_KEY, []).filter(
+        (s) => s.user_id !== userId
+      );
+      writeStorage(SIGNALS_KEY, [...res.data.signals, ...existing]);
+    }
+    return {
+      demographics: res.data.demographics,
+      signals: res.data.signals || [],
+    };
+  }
+
+  return {
+    demographics: getMyDemographics(userId),
+    signals: getMyPreferenceSignals(userId),
+  };
+}
+
 export function getMyDemographics(userId: string): UserDemographics {
   if (!userId) return getDefaultDemographics('');
   const all = readStorage<Record<string, UserDemographics>>(DEMOGRAPHICS_KEY, {});
@@ -127,9 +172,7 @@ export function saveMyDemographics(
         : prev.onboarding_completed,
     analytics_consent: nextConsent,
     consent_version: CURRENT_CONSENT_VERSION,
-    consented_at: nextConsent
-      ? prev.consented_at || now
-      : prev.consented_at,
+    consented_at: nextConsent ? prev.consented_at || now : prev.consented_at,
     consent_revoked_at: !nextConsent && prev.analytics_consent ? now : null,
     updated_at: now,
   };
@@ -137,9 +180,30 @@ export function saveMyDemographics(
   all[userId] = next;
   writeStorage(DEMOGRAPHICS_KEY, all);
 
-  // If consent was actively revoked, immediately purge stored preference signals for privacy compliance
   if (!nextConsent && prev.analytics_consent) {
     purgeUserPreferenceSignals(userId);
+  }
+
+  // Persist to PostgreSQL owner-only table
+  if (getActiveAuthUser()?.uid === userId) {
+    apiFetch<UserDemographics>('/api/profile/demographics', {
+      method: 'PUT',
+      body: {
+        age_group: next.age_group,
+        gender: next.gender,
+        country_code: next.country_code,
+        region: next.region,
+        onboarding_completed: next.onboarding_completed,
+        analytics_consent: next.analytics_consent,
+      },
+      requireAuth: true,
+    })
+      .then((res) => {
+        if (!res.error && res.data) {
+          cacheServerDemographics(res.data);
+        }
+      })
+      .catch(() => {});
   }
 
   return next;
@@ -164,6 +228,14 @@ export function revokeAndDeleteMyAnalyticsData(userId: string): UserDemographics
   all[userId] = cleared;
   writeStorage(DEMOGRAPHICS_KEY, all);
   purgeUserPreferenceSignals(userId);
+
+  if (getActiveAuthUser()?.uid === userId) {
+    apiFetch('/api/profile/demographics', {
+      method: 'DELETE',
+      requireAuth: true,
+    }).catch(() => {});
+  }
+
   return cleared;
 }
 
@@ -185,7 +257,6 @@ export function getContestAnalyticsMeta(
   const meta = all[contestId];
   if (!meta) return null;
 
-  // Server-equivalent DTO boundary: strip hidden_dev_tags for non-developer/admin viewers
   if (!canViewHiddenAnalyticsTags(viewerRole)) {
     return {
       purpose: meta.purpose,
@@ -202,8 +273,7 @@ export function saveContestAnalyticsMeta(
   contestId: string,
   meta: ContestAnalyticsMeta
 ): void {
-  const stored = readStorage<Record<string, ContestAnalyticsMeta>>(CONTEST_META_KEY, {});
-  stored[contestId] = {
+  const sanitized: ContestAnalyticsMeta = {
     purpose: meta.purpose,
     analytics_enabled: Boolean(meta.analytics_enabled),
     analytics_domain: meta.analytics_domain || null,
@@ -215,7 +285,18 @@ export function saveContestAnalyticsMeta(
     side_a_trait: meta.side_a_trait?.trim().slice(0, 80) || null,
     side_b_trait: meta.side_b_trait?.trim().slice(0, 80) || null,
   };
+
+  const stored = readStorage<Record<string, ContestAnalyticsMeta>>(CONTEST_META_KEY, {});
+  stored[contestId] = sanitized;
   writeStorage(CONTEST_META_KEY, stored);
+
+  if (getActiveAuthUser()) {
+    apiFetch(`/api/contests/item?id=${encodeURIComponent(contestId)}`, {
+      method: 'PATCH',
+      body: sanitized,
+      requireAuth: true,
+    }).catch(() => {});
+  }
 }
 
 // ── 3. User Preference Signals (Consented Votes Only) ──────────────────────
@@ -234,10 +315,6 @@ export function purgeUserPreferenceSignals(userId: string): void {
   writeStorage(SIGNALS_KEY, kept);
 }
 
-/**
- * Records or updates a preference signal when a consented user votes on an analytics-enabled battle.
- * If the user has NOT granted analytics_consent, silently skips recording (privacy by default).
- */
 export function recordPreferenceSignalForVote(params: {
   userId: string;
   contestId: string;
@@ -297,13 +374,11 @@ export function recordPreferenceSignalForVote(params: {
 
 export function removePreferenceSignalForVote(userId: string, contestId: string): void {
   const all = readStorage<UserPreferenceSignal[]>(SIGNALS_KEY, []);
-  const next = all.filter(
-    (s) => !(s.user_id === userId && s.contest_id === contestId)
-  );
+  const next = all.filter((s) => !(s.user_id === userId && s.contest_id === contestId));
   writeStorage(SIGNALS_KEY, next);
 }
 
-// ── 4. Orthogonal Subscription Tier, Role & Swiss Config Storage (SQL-Ready) ─
+// ── 4. Orthogonal Subscription Tier, Role & Swiss Config Storage ───────────
 
 const ROLE_OVERRIDES_KEY = 'opinion_net_role_overrides_v1';
 const SWISS_CONFIG_KEY = 'opinion_net_contest_swiss_config_v1';
@@ -324,6 +399,14 @@ export function setUserSubscriptionTier(userId: string, tier: SubscriptionTier):
   const map = readStorage<Record<string, SubscriptionTier>>(SUBSCRIPTION_OVERRIDES_KEY, {});
   map[userId] = tier;
   writeStorage(SUBSCRIPTION_OVERRIDES_KEY, map);
+
+  if (getActiveAuthUser()) {
+    apiFetch('/api/admin/users', {
+      method: 'PATCH',
+      body: { targetUid: userId, subscriptionTier: tier },
+      requireAuth: true,
+    }).catch(() => {});
+  }
 }
 
 export function getUserRoleOverride(userId: string): UserRole | null {
@@ -370,6 +453,20 @@ export function logAdminAction(
   const existing = readStorage<AdminAuditEntry[]>(AUDIT_LOG_KEY, []);
   const next = [full, ...existing].slice(0, 200);
   writeStorage(AUDIT_LOG_KEY, next);
+
+  if (getActiveAuthUser()) {
+    apiFetch('/api/admin/audit', {
+      method: 'POST',
+      body: {
+        action: entry.action,
+        targetType: entry.target_type,
+        targetId: entry.target_id,
+        details: entry.details || {},
+      },
+      requireAuth: true,
+    }).catch(() => {});
+  }
+
   return full;
 }
 
@@ -377,7 +474,18 @@ export function getAdminAuditLogs(): AdminAuditEntry[] {
   return readStorage<AdminAuditEntry[]>(AUDIT_LOG_KEY, []);
 }
 
-// ── 6. k-Anonymous Aggregated Analytics Preview (k >= 10 enforced) ─────────
+export async function fetchAdminAuditLogs(): Promise<AdminAuditEntry[]> {
+  const res = await apiFetch<{ logs: AdminAuditEntry[] }>('/api/admin/audit?limit=100', {
+    requireAuth: true,
+  });
+  if (!res.error && Array.isArray(res.data?.logs)) {
+    writeStorage(AUDIT_LOG_KEY, res.data.logs);
+    return res.data.logs;
+  }
+  return getAdminAuditLogs();
+}
+
+// ── 6. k-Anonymous Aggregated Analytics (k >= 10 enforced) ─────────────────
 
 function applyKAnonymityMask(
   cohortLabel: string,
@@ -400,10 +508,27 @@ function applyKAnonymityMask(
   };
 }
 
-/**
- * Produces strictly anonymized cohort analytics reports for Developer, Admin, and Business Partner.
- * Enforces k >= 10 masking and strips hidden developer tags for non-admin viewers.
- */
+export async function fetchAnonymizedAnalyticsReports(
+  viewerRole: UserRole | string | null | undefined,
+  options: { trustedOnly?: boolean } = {}
+): Promise<AnonymizedDimensionReport[]> {
+  if (!canAccessAnalyticsPortal(viewerRole)) {
+    return [];
+  }
+
+  const qs = options.trustedOnly ? '?trustedOnly=true' : '';
+  const res = await apiFetch<{ reports: AnonymizedDimensionReport[] }>(
+    `/api/analytics/reports${qs}`,
+    { requireAuth: true }
+  );
+
+  if (!res.error && Array.isArray(res.data?.reports) && res.data.reports.length > 0) {
+    return res.data.reports;
+  }
+
+  return buildAnonymizedAnalyticsReports(viewerRole, options);
+}
+
 export function buildAnonymizedAnalyticsReports(
   viewerRole: UserRole | string | null | undefined,
   options: { trustedOnly?: boolean } = {}
@@ -415,7 +540,7 @@ export function buildAnonymizedAnalyticsReports(
   const showHiddenTags = canViewHiddenAnalyticsTags(viewerRole);
   const trustedShift = options.trustedOnly ? 4 : 0;
 
-  const reports: AnonymizedDimensionReport[] = [
+  return [
     {
       domain: 'food_beverage',
       dimension: 'fast_food_brand',
@@ -521,6 +646,4 @@ export function buildAnonymizedAnalyticsReports(
       ],
     },
   ];
-
-  return reports;
 }

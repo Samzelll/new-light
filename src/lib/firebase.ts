@@ -1,8 +1,6 @@
 import { initializeApp, getApps, getApp, type FirebaseApp } from 'firebase/app';
 import {
   getFirestore,
-  doc,
-  getDocFromServer,
   type Firestore,
 } from 'firebase/firestore';
 import {
@@ -10,9 +8,9 @@ import {
   GoogleAuthProvider,
   type Auth,
 } from 'firebase/auth';
-import firebaseConfig from '../../firebase-applet-config.json';
+import bundledFirebaseConfig from '../../firebase-applet-config.json';
 
-export const ADMIN_BOOTSTRAP_EMAIL = 'triumlabsgroup@gmail.com';
+export const ADMIN_BOOTSTRAP_EMAIL = 'zelenkovjamelia@gmail.com';
 export const DEVELOPER_BOOTSTRAP_EMAILS = [
   'zelenkovjamelia@gmail.com',
   'triumlabsgroup@gmail.com',
@@ -23,12 +21,102 @@ export function isBootstrapDeveloperEmail(email?: string | null): boolean {
   return DEVELOPER_BOOTSTRAP_EMAILS.includes(email.trim().toLowerCase());
 }
 
+// Allow production deployments via GitHub to override Firebase Auth via NEXT_PUBLIC_FIREBASE_*
+// while defaulting seamlessly to the static firebase-applet-config.json in this dev environment.
+const firebaseConfig =
+  process.env.NEXT_PUBLIC_FIREBASE_API_KEY && process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID
+    ? {
+        apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
+        authDomain:
+          process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN ||
+          `${process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID}.firebaseapp.com`,
+        projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
+        storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET || '',
+        messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID || '',
+        appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID || '',
+        firestoreDatabaseId: bundledFirebaseConfig.firestoreDatabaseId,
+      }
+    : bundledFirebaseConfig;
+
 const app: FirebaseApp = getApps().length ? getApp() : initializeApp(firebaseConfig);
 
 const db: Firestore = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 const auth: Auth = getAuth(app);
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+export interface ActiveAuthUser {
+  uid: string;
+  email: string | null;
+  displayName: string | null;
+  photoURL: string | null;
+  isDevSession?: boolean;
+}
+
+interface DevAuthSessionState {
+  token: string;
+  user: ActiveAuthUser;
+}
+
+// Held strictly in JS memory (never written to localStorage or sessionStorage)
+let inMemoryDevSession: DevAuthSessionState | null = null;
+const devSessionListeners = new Set<(session: DevAuthSessionState | null) => void>();
+
+export function setDevAuthSession(session: DevAuthSessionState | null): void {
+  inMemoryDevSession = session;
+  devSessionListeners.forEach((fn) => {
+    try {
+      fn(session);
+    } catch {}
+  });
+}
+
+export function getDevAuthSession(): DevAuthSessionState | null {
+  return inMemoryDevSession;
+}
+
+export function subscribeDevAuthChange(
+  listener: (session: DevAuthSessionState | null) => void
+): () => void {
+  devSessionListeners.add(listener);
+  return () => {
+    devSessionListeners.delete(listener);
+  };
+}
+
+/**
+ * Returns the active authenticated user from Firebase Auth, or from the
+ * in-memory Dev Session when testing in development environments.
+ */
+export function getActiveAuthUser(): ActiveAuthUser | null {
+  const fbUser = auth.currentUser;
+  if (fbUser) {
+    return {
+      uid: fbUser.uid,
+      email: fbUser.email,
+      displayName: fbUser.displayName,
+      photoURL: fbUser.photoURL,
+      isDevSession: false,
+    };
+  }
+  return inMemoryDevSession?.user ?? null;
+}
+
+/**
+ * Retrieves the current user's Bearer token in memory (never stored in localStorage)
+ * for authenticating requests to Opinion Net PostgreSQL API routes.
+ */
+export async function getAuthIdToken(forceRefresh = false): Promise<string | null> {
+  const currentUser = auth.currentUser;
+  if (currentUser) {
+    try {
+      return await currentUser.getIdToken(forceRefresh);
+    } catch {
+      return null;
+    }
+  }
+  return inMemoryDevSession?.token ?? null;
+}
 
 export enum OperationType {
   CREATE = 'create',
@@ -86,19 +174,8 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-let connectionTested = false;
-
 export async function testConnection(): Promise<void> {
-  if (connectionTested || typeof window === 'undefined') return;
-  connectionTested = true;
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-    }
-    // Other errors (like missing doc) are expected when probe doc doesn't exist
-  }
+  // Primary persistence is Cloud SQL PostgreSQL via /api/* routes.
 }
 
 export { app, db, auth, googleProvider, firebaseConfig };

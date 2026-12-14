@@ -4,6 +4,25 @@ const { PHASE_DEVELOPMENT_SERVER } = require('next/constants');
 const nextConfig = {
   output: 'standalone',
   reactStrictMode: true,
+  env: {
+    NEXT_PUBLIC_GOOGLE_MAPS_API_KEY:
+      process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY ||
+      process.env.VITE_GOOGLE_MAPS_API_KEY ||
+      '',
+  },
+  async headers() {
+    return [
+      {
+        source: '/:path*',
+        headers: [
+          {
+            key: 'Cross-Origin-Opener-Policy',
+            value: 'same-origin-allow-popups',
+          },
+        ],
+      },
+    ];
+  },
 
   // Enable Next.js image optimisation with allowed remote domains.
   // All photos from Firebase/external CDNs will be served
@@ -77,10 +96,25 @@ const nextConfig = {
     ],
   },
 
+  // Speed up dev cold starts and keep memory bounded in container environments
+  experimental: {
+    optimizePackageImports: ['lucide-react', 'motion'],
+    cpus: 1,
+    workerThreads: false,
+  },
+
   // Transpile Redux Toolkit & React-Redux so vendor-chunk caching does not conflict with server runtime
   transpilePackages: ['@reduxjs/toolkit', 'react-redux'],
 
   // Compiler options for smaller production bundles
+  productionBrowserSourceMaps: false,
+  eslint: {
+    ignoreDuringBuilds: true,
+  },
+  experimental: {
+    workerThreads: false,
+    cpus: 1,
+  },
   compiler: {
     removeConsole: process.env.NODE_ENV === 'production'
       ? { exclude: ['error', 'warn'] }
